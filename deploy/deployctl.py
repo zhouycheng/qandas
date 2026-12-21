@@ -176,7 +176,7 @@ def image_labels(image):
 
 def require_image_labels(image, revision):
     labels = image_labels(image) or {}
-    if (labels.get('org.opencontainers.image.source') != 'https://github.com/zhouycheng/QandAS'
+    if (labels.get('org.opencontainers.image.source') != 'https://github.com/zhouycheng/qandas'
             or labels.get('org.opencontainers.image.revision') != revision):
         raise RuntimeError('Image labels do not match this repository release')
     if labels.get('qanda.role') != node_role():

@@ -100,7 +100,7 @@ class SourceBuildTests(unittest.TestCase):
         output = io.BytesIO()
         with tarfile.open(fileobj=output, mode='w:gz', format=tarfile.PAX_FORMAT,
                           pax_headers={'comment': revision}) as archive:
-            root = tarfile.TarInfo('QandAS-' + revision)
+            root = tarfile.TarInfo('qandas-' + revision)
             root.type = tarfile.DIRTYPE
             archive.addfile(root)
             for member, content in entries:
@@ -111,16 +111,16 @@ class SourceBuildTests(unittest.TestCase):
         return response
 
     def test_fetch_checks_commit_and_preserves_content_and_executable_mode(self):
-        script = tarfile.TarInfo('QandAS-' + 'a' * 40 + '/apps/api/mvnw')
+        script = tarfile.TarInfo('qandas-' + 'a' * 40 + '/apps/api/mvnw')
         script.mode = 0o755
-        content = tarfile.TarInfo('QandAS-' + 'a' * 40 + '/deploy/web.conf')
+        content = tarfile.TarInfo('qandas-' + 'a' * 40 + '/deploy/web.conf')
         content.mode = 0o666
         with tempfile.TemporaryDirectory() as directory, patch.object(build.http.client, 'HTTPSConnection') as connect:
             connect.return_value.getresponse.return_value = self.archive([(script, b'#!/bin/sh\n'), (content, b'web configuration')])
             source = Path(directory) / 'source'
             build.fetch(source, 'a' * 40, 'ghs_testsecret')
             connect.assert_called_once_with('codeload.github.com', timeout=120)
-            connect.return_value.request.assert_called_once_with('GET', '/zhouycheng/QandAS/tar.gz/' + 'a' * 40,
+            connect.return_value.request.assert_called_once_with('GET', '/zhouycheng/qandas/tar.gz/' + 'a' * 40,
                                                                headers={'Authorization': 'Bearer ghs_testsecret'})
             connect.return_value.close.assert_called_once()
             self.assertEqual((source / 'apps/api/mvnw').stat().st_mode & 0o777, 0o755)
@@ -132,7 +132,7 @@ class SourceBuildTests(unittest.TestCase):
                     self.assertNotIn(b'ghs_testsecret', path.read_bytes())
 
     def test_fetch_rejects_other_commits_and_unsafe_archive_entries(self):
-        root = 'QandAS-' + 'a' * 40
+        root = 'qandas-' + 'a' * 40
         link = tarfile.TarInfo(root + '/link')
         link.type, link.linkname = tarfile.SYMTYPE, '../outside'
         hardlink = tarfile.TarInfo(root + '/hardlink')
