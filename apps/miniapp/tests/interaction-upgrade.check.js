@@ -122,6 +122,7 @@ async function main() {
   assert.equal(reusedDefault.command.title, '该配置已存在')
   assert.equal(reusedDefault.data.sheetPresetName, '日常练习')
   assert.equal(preferences.getPreferences(store).practicePresets.length, initialCount, '复用已有项无需写入存储')
+  bank.setSheetCount(20)
   bank.selectDuration(10)
   store.full = true
   assert.match(bank.saveSheetPreset().command.title, /存储/)

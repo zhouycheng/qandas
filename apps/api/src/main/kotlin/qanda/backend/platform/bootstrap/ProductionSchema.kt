@@ -53,6 +53,13 @@ object ProductionSchema {
                 migrate("006-wrong-book-clear", "SELECT wrong_book_cleared FROM practice_item LIMIT 0") {
                     sql.execute("ALTER TABLE practice_item ADD COLUMN IF NOT EXISTS wrong_book_cleared boolean NOT NULL DEFAULT false")
                 }
+                // Commit the one-time preference change and its migration marker together.
+                connection.autoCommit=false
+                migrate("007-default-preset-all", "SELECT question_count,is_default FROM user_practice_preset LIMIT 0") {
+                    sql.execute(org.springframework.core.io.ClassPathResource("db/default-preset-all.sql").getContentAsString(Charsets.UTF_8))
+                }
+                connection.commit()
+                connection.autoCommit=true
                 System.getenv("BACKEND_PREVIOUS_REVISION")?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }?.let { previous ->
                     connection.prepareStatement("INSERT INTO compatibility_release(release,manifest) VALUES (?, '[]') ON CONFLICT DO NOTHING").use {
                         it.setString(1,previous); it.executeUpdate()

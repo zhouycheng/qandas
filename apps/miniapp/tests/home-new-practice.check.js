@@ -38,9 +38,9 @@ async function main() {
   assert.deepEqual((await vm.loadRecentChoices()).subjects.map(subject => subject.name), ['数学'], '不可用题库不影响其他选择')
   metas.b3 = { bankId: 'b3', title: '语法', subjectId: 's2', description: '英语' }
   const command = await vm.openNewPractice(recent.subjects[0].banks[1])
-  assert.deepEqual(scope, { questionBankId: 'b2', count: 20, completeFirstGroup: true, order: 'SEQUENTIAL', selectionKind: 'NORMAL', collectionChip: 'all' })
+  assert.deepEqual(scope, { questionBankId: 'b2', count: 1000, completeFirstGroup: true, order: 'SEQUENTIAL', selectionKind: 'NORMAL', collectionChip: 'all' })
   const query = new URL(command.command.payload.url, 'https://example.test').searchParams
-  assert.equal(query.get('bankId'), 'b2'); assert.equal(query.get('mode'), 'order'); assert.equal(query.get('count'), '20')
+  assert.equal(query.get('bankId'), 'b2'); assert.equal(query.get('mode'), 'order'); assert.equal(query.get('count'), '20'); assert.equal(query.get('countAll'), '1')
   assert.match(command.command.payload.url, /selectionKey=key/)
   assert.equal((await vm.openNewPractice()).command.url, '/page/bank-detail/index')
   repository.previewRemotePracticeScope = async () => ({ selectedCount: 0 })

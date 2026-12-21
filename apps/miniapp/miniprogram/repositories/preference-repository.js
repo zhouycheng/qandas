@@ -1,6 +1,7 @@
 const {
   PREFERENCE_STORAGE_KEY,
   normalizePreferences,
+  upgradeDefaultCount,
   setPreferenceChoice,
   setPreferenceSwitch
 } = require('../utils/preferences.js')
@@ -10,14 +11,20 @@ const flights = new Map(), listeners = new Set()
 let enabled = false, retryTimer = null, activeStorage = null
 const accountKey = id => `qandaPreferences:account:${id}`
 function identity(storage) { return auth.getAuth(storage) }
-function record(storage, id) { return storage.get(accountKey(id)) || { preferences: normalizePreferences(null), version: 1, revision: 0, loaded: false, dirty: false } }
+function record(storage, id) {
+  const saved = storage.get(accountKey(id))
+  if (!saved) return { preferences: normalizePreferences(null), version: 1, revision: 0, loaded: false, dirty: false }
+  if (saved.defaultCountMigrated) return saved
+  // 待重试的请求保留原始参数和幂等键。迁移标记仅保存在本地。
+  return { ...saved, preferences: upgradeDefaultCount(saved.preferences) }
+}
 function notify(id, state) {
   listeners.forEach(row => {
     if (identity(row.storage).userId !== id) return
     try { row.listener(state || syncState(row.storage)) } catch (_) { /* 页面已隐藏时仍完成可靠保存。 */ }
   })
 }
-function write(storage, id, value) { storage.set(accountKey(id), value); notify(id) }
+function write(storage, id, value) { storage.set(accountKey(id), { ...value, defaultCountMigrated: true }); notify(id) }
 function syncState(storage) {
   const a = identity(storage), value = a.loggedIn ? record(storage, a.userId) : {}
   return { preferenceConflict: !!value.conflict, preferenceCanRetry: !!value.error && !value.conflict,
@@ -127,6 +134,7 @@ function getPreferences(storage) {
   try {
     const a = identity(adapter)
     raw = a.loggedIn ? record(adapter, a.userId).preferences : adapter.get(PREFERENCE_STORAGE_KEY)
+    if (!a.loggedIn && raw && !raw.defaultCountMigrated) return upgradeDefaultCount(raw)
   } catch (error) {
     raw = null
   }
@@ -144,7 +152,7 @@ function savePreferences(storage, preferences) {
     value.preferences = normalized; value.revision += 1; value.dirty = true
     write(adapter, a.userId, value)
     schedule(adapter)
-  } else adapter.set(PREFERENCE_STORAGE_KEY, normalized)
+  } else adapter.set(PREFERENCE_STORAGE_KEY, { ...normalized, defaultCountMigrated: true })
 
   return normalized
 }

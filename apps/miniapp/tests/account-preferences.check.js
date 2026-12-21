@@ -32,7 +32,7 @@ async function main() {
     let value = preferences.getPreferences(first)
     value.fontSize = 'large'; value.layoutMode = 'custom'; value.practiceStemPercent = 60
     value.examCountdowns = [{ id: 'exam-a', examName: '期末考试', examDate: '2026-12-20' }]
-    value.practicePresets.push({ ...value.practicePresets[0], id: 'extra', name: '专项练习', count: 'ALL' }); value.defaultPracticePresetId = 'extra'
+    value.practicePresets.push({ ...value.practicePresets[0], id: 'extra', name: '专项练习', count: 20 }); value.defaultPracticePresetId = 'extra'
     preferences.savePreferences(first, value)
     await preferences.refreshPreferences(first); await preferences.refreshPreferences(second)
     assert.deepEqual(preferences.getPreferences(second), value)

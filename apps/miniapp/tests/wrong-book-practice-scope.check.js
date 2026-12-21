@@ -17,7 +17,7 @@ async function main() {
   const result = await vm.createPracticeCommand()
   assert.strictEqual(requestedScope.questionBankId, 'bank-1')
   assert.strictEqual(requestedScope.selectionKind, 'WRONG')
-  assert.strictEqual(requestedScope.count, 20)
+  assert.strictEqual(requestedScope.count, 1000)
   assert(result.command.url.includes('count=2'))
   assert.strictEqual(vm.prepareCollectionChange('question'), null)
   assert.strictEqual(vm.prepareClearFavorites(), null)
