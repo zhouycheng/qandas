@@ -84,7 +84,7 @@ def fetch(source, revision, token):
             source.mkdir()
             for member in archive:
                 path = PurePosixPath(member.name)
-                if not path.parts or path.is_absolute() or '..' in path.parts or path.parts[0] != 'QandAS-' + revision:
+                if not path.parts or path.is_absolute() or '..' in path.parts or path.parts[0] != 'qandas-' + revision:
                     raise ValueError('Invalid source archive path')
                 relative = path.parts[1:]
                 if not relative and member.isdir():
