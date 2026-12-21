@@ -33,12 +33,17 @@ class CollectionRow {
     var lastPracticedAt: Instant?=null;var lastOutcome: String="";var rightCount: Long=0;var wrongCount: Long=0
 }
 class CollectionSummaryRow {
+    var availablePracticedCount: Long=0
+    var availableCount: Long=0;var availableRepeatCount: Long=0;var availableRecentCount: Long=0
     var subjective: Boolean=false;var aggregate: Boolean=false
     var subjectId: UUID?=null;var subjectName: String="";var questionBankId: UUID?=null;var questionBankName: String=""
     var total: Long=0;var repeatCount: Long=0;var recentCount: Long=0;var practicedCount: Long=0
     var rightCount: Long=0;var wrongCount: Long=0
 }
 class CollectionFacet {
+    var practicedCount: Long=0
+    var availablePracticedCount: Long=0
+    var availableCount: Long=0;var availableRepeatCount: Long=0;var availableRecentCount: Long=0
     var subjectId: UUID?=null;var subjectName: String="";var questionBankId: UUID?=null;var questionBankName: String="";var count: Long=0
 }
 data class CollectionSummaryView(val total: Long,val repeatCount: Long,val recentCount: Long,val practicedCount: Long,
@@ -82,7 +87,10 @@ class LearningReadService(private val sql: LearningReadMapper,private val clock:
         val rows=sql.collectionSummary(userId,filter(kind))
         val r=rows.firstOrNull { it.aggregate && !it.subjective } ?: CollectionSummaryRow()
         fun facets(subjective: Boolean)=rows.filter { !it.aggregate && it.subjective==subjective }.map { row ->
-            CollectionFacet().apply { subjectId=row.subjectId;subjectName=row.subjectName;questionBankId=row.questionBankId;questionBankName=row.questionBankName;count=row.total }
+            CollectionFacet().apply { subjectId=row.subjectId;subjectName=row.subjectName;questionBankId=row.questionBankId;questionBankName=row.questionBankName;count=row.total
+                practicedCount=row.practicedCount;availablePracticedCount=row.availablePracticedCount
+                availableCount=row.availableCount;availableRepeatCount=row.availableRepeatCount;availableRecentCount=row.availableRecentCount
+            }
         }
         return CollectionSummaryView(r.total,r.repeatCount,r.recentCount,r.practicedCount,r.total-r.practicedCount,r.rightCount,r.wrongCount,facets(false),
             rows.firstOrNull { it.aggregate && it.subjective }?.total ?: 0,facets(true))

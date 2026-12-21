@@ -36,6 +36,7 @@ module.exports = {
   getScopeMeta: remoteData.getScopeMeta,
   toggleQuestionFavorite: remoteData.toggleQuestionFavorite,
   removeQuestionFavorites: remoteData.removeQuestionFavorites,
+  clearWrongBook: remoteData.clearWrongBook,
   clearFavorites: remoteData.clearFavorites,
 }
 module.exports.refreshRemote = remoteData.refresh

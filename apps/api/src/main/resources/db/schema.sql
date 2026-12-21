@@ -195,6 +195,7 @@ CREATE TABLE practice_item (
  id uuid PRIMARY KEY, session_id uuid NOT NULL REFERENCES practice_session(id), question_id uuid NOT NULL, revision_id uuid NOT NULL,
  material_revision_id uuid REFERENCES question_revision(id), answer_blanks text CHECK(answer_blanks IS NULL OR jsonb_typeof(answer_blanks::jsonb)='array'),
  position integer NOT NULL CHECK(position>=0), answer_text text, answer_boolean boolean, confirmed boolean NOT NULL DEFAULT false, confirmed_at timestamptz, marked boolean NOT NULL DEFAULT false,
+ wrong_book_cleared boolean NOT NULL DEFAULT false,
  outcome varchar(12) CHECK(outcome IN ('CORRECT','WRONG','UNANSWERED','SELF_RATED','READ')), self_assessment varchar(12) CHECK(self_assessment IN ('CORRECT','WRONG')),
  FOREIGN KEY(question_id,revision_id) REFERENCES question_revision(question_id,id), UNIQUE(session_id,position), UNIQUE(session_id,question_id), UNIQUE(id,revision_id)
 );

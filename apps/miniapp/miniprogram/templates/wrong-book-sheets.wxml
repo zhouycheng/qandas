@@ -17,9 +17,9 @@
       </view>
     </block>
     <block wx:elif="{{panel === 'practice'}}">
-      <text class="sheet-note">点选一个科目，按默认答题配置开始重练。</text>
+      <text class="sheet-note">{{type === 'favorite' ? '仅练习当前筛选下可用的收藏题。' : '点选一个科目，按默认答题配置开始重练。'}}</text>
       <view class="sheet-option" wx:for="{{eligible}}" wx:key="id" data-id="{{item.id}}" bindtap="handleStartSubject" aria-role="button" hover-class="row-hover" hover-start-time="0" hover-stay-time="80">
-        <text>{{item.name}}</text><view class="option-next"></view>
+        <text>{{item.name}}</text><text wx:if="{{item.availableCount}}" class="option-count">可练 {{item.availableCount}} 题</text><view class="option-next"></view>
       </view>
     </block>
     <block wx:elif="{{panel === 'stats'}}">

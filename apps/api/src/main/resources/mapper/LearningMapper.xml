@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="qanda.backend.learning.LearningMapper">
+  <update id="clearWrongBook">
+    UPDATE practice_item i SET wrong_book_cleared=true FROM practice_session s
+    WHERE s.id=i.session_id AND s.user_id=#{userId} AND NOT i.wrong_book_cleared
+      AND ((s.status='SUBMITTED' AND (i.outcome IN ('WRONG','CORRECT') OR i.self_assessment IS NOT NULL))
+        OR (s.feedback='IMMEDIATE' AND i.confirmed AND i.outcome IN ('WRONG','CORRECT')))
+  </update>
   <select id="includedSessions" resultType="java.util.UUID">SELECT s.id FROM practice_session s WHERE s.user_id=#{f.userId} AND s.status='SUBMITTED' AND s.submitted_at &gt;=#{f.start} AND s.submitted_at &lt;#{f.end} AND s.id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach></select>
   <select id="pendingSessions" resultType="qanda.backend.learning.PendingSessionRow">SELECT id,submitted_at FROM practice_session WHERE user_id=#{userId} AND status='SUBMITTED' AND id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach></select>
   <select id="knownQuestions" resultType="java.util.UUID">SELECT DISTINCT i.question_id FROM practice_item i JOIN practice_session s ON s.id=i.session_id WHERE s.user_id=#{f.userId} AND s.status='SUBMITTED' AND s.submitted_at &gt;=#{f.start} AND s.submitted_at &lt;#{f.end} AND i.outcome IN ('CORRECT','WRONG','SELF_RATED','READ') AND i.question_id IN

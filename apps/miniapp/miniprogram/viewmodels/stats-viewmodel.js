@@ -174,8 +174,8 @@ class StatsViewModel {
         const overview = this.repository.getRemoteOverview(this.storage);
         const entries = this.buildEntries(wrongBook, favorites, progress);
         if (overview) {
-            entries.wrong.value = String(overview.wrongCount);
-            entries.wrong.caption = overview.wrongCount ? '待复习的题目' : '还没有错题';
+            entries.wrong.value = String(overview.wrongBookCount);
+            entries.wrong.caption = overview.wrongBookCount ? '待复习的题目' : '还没有错题';
             entries.favorite.value = String(overview.favoriteCount);
             entries.favorite.caption = overview.favoriteCount ? '查看收藏与练习状态' : '还没有收藏';
         }
@@ -184,7 +184,7 @@ class StatsViewModel {
                 requiresLogin: false,
                 identity: this.buildIdentity(),
                 overall,
-                wrongCount: overview ? overview.wrongCount : getPendingIds(wrongBook).length,
+                wrongCount: overview ? overview.wrongBookCount : getPendingIds(wrongBook).length,
                 masteredCount: overview ? overview.masteredCount : getMasteredIds(wrongBook).length,
                 favoriteCount: overview ? overview.favoriteCount : countFavorites(favorites),
                 entries,

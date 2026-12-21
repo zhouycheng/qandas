@@ -50,6 +50,9 @@ object ProductionSchema {
                 migrate("005-markdown-document", "SELECT document_count FROM practice_result LIMIT 0") {
                     sql.execute(org.springframework.core.io.ClassPathResource("db/markdown-document.sql").getContentAsString(Charsets.UTF_8))
                 }
+                migrate("006-wrong-book-clear", "SELECT wrong_book_cleared FROM practice_item LIMIT 0") {
+                    sql.execute("ALTER TABLE practice_item ADD COLUMN IF NOT EXISTS wrong_book_cleared boolean NOT NULL DEFAULT false")
+                }
                 System.getenv("BACKEND_PREVIOUS_REVISION")?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }?.let { previous ->
                     connection.prepareStatement("INSERT INTO compatibility_release(release,manifest) VALUES (?, '[]') ON CONFLICT DO NOTHING").use {
                         it.setString(1,previous); it.executeUpdate()

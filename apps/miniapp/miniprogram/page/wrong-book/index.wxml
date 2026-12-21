@@ -1,8 +1,10 @@
-<block wx:if="{{type === 'favorite'}}"><include src="../../templates/favorite-book.wxml" /></block>
-<view wx:else class="notebook font-{{readingSize}}">
+<view class="notebook {{type === 'favorite' ? 'favorite-book' : ''}} font-{{readingSize}}">
   <view class="notebook-head">
-    <page-header title="错题本" />
-    <view wx:if="{{!picking}}" class="book-tabs">
+    <page-header title="{{title}}">
+      <button wx:if="{{!picking && (type === 'favorite' ? totalCount : objectiveCount || subjectiveCount)}}" class="q-button clear-book" aria-label="{{type === 'favorite' ? '清空全部收藏' : '清空全部错题和主观复习'}}" disabled="{{clearing || !!starting}}" bindtap="handleClearBook" hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80">{{clearing ? '清空中…' : '清空'}}</button>
+    </page-header>
+    <block wx:if="{{!picking && type === 'favorite'}}"><include src="../../templates/favorite-book.wxml" /></block>
+    <view wx:elif="{{!picking}}" class="book-tabs">
       <view class="book-tab {{!subjective ? 'tab-current' : ''}}" aria-role="tab" aria-selected="{{!subjective}}" data-key="all" bindtap="handleTabTap" hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80">
         客观错题<text class="tab-count">{{objectiveCount > 999 ? '999+' : objectiveCount}}</text>
       </view>
@@ -18,7 +20,7 @@
     </view>
     <view wx:else class="book-filters">
       <view class="book-filter {{subjectFilter !== 'all' ? 'filter-on' : ''}}" data-sheet="scope" aria-role="button" aria-label="选择科目或题库，当前{{scopeText}}" bindtap="handleSheetTap" hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80"><text class="ellipsis">{{scopeText}}</text><view class="down-mark"></view></view>
-      <view wx:if="{{!subjective}}" class="book-filter book-condition {{activeChip !== 'all' ? 'filter-on' : ''}}" data-sheet="filter" aria-role="button" bindtap="handleSheetTap" hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80"><text>{{filterText}}</text><view class="down-mark"></view></view>
+      <view wx:if="{{type === 'wrong' && !subjective}}" class="book-filter book-condition {{activeChip !== 'all' ? 'filter-on' : ''}}" data-sheet="filter" aria-role="button" bindtap="handleSheetTap" hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80"><text>{{filterText}}</text><view class="down-mark"></view></view>
       <view wx:if="{{!subjective}}" class="book-sort" aria-role="button" aria-label="排序，当前{{sortText}}" data-sheet="sort" bindtap="handleSheetTap" hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80"><view class="book-icon icon-sort"></view>{{sortText}}</view>
       <text wx:else class="sort-fixed">最近练习优先</text>
     </view>
@@ -29,35 +31,37 @@
     <button class="q-button q-button--text reset-button" bindtap="handleReset" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">清除筛选</button>
   </view>
   <view wx:if="{{collectionError && items.length}}" class="book-warning" aria-role="button" bindtap="handleRetryLoad" hover-class="row-hover" hover-start-time="0" hover-stay-time="80">更新失败，正在显示已有记录<text>重试</text></view>
-  <view wx:if="{{!items.length && collectionLoading}}" class="book-loading" aria-label="正在读取错题">
+  <view wx:if="{{!items.length && collectionLoading}}" class="book-loading" aria-label="正在读取{{title}}">
     <view wx:for="{{3}}" wx:key="*this" class="loading-question"><view></view><view></view><view></view></view>
   </view>
   <view wx:elif="{{!items.length}}" class="book-empty">
-    <view class="empty-drawing {{collectionError ? 'drawing-error' : filtered ? 'drawing-filter' : ''}}" aria-hidden="true"></view>
-    <text class="empty-title">{{collectionError ? '错题本加载失败' : empty.title}}</text>
+    <view class="empty-drawing {{collectionError ? 'drawing-error' : filtered ? 'drawing-filter' : type === 'favorite' ? 'saved-empty' : ''}}" aria-hidden="true"></view>
+    <text class="empty-title">{{collectionError ? title + '加载失败' : empty.title}}</text>
     <text class="empty-note">{{collectionError || empty.note}}</text>
     <button class="q-button empty-action" bindtap="handleEmptyAction" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">{{collectionError ? '重新加载' : empty.action}}</button>
   </view>
   <block wx:else>
-    <view class="book-entry {{item.selected ? 'entry-selected' : ''}} {{picking && pickedSubject && pickedSubject !== item.subjectId ? 'entry-other' : ''}}"
+    <view class="book-entry {{picking && !item.available ? 'unavailable-pick' : ''}} {{item.selected ? 'entry-selected' : ''}} {{picking && pickedSubject && pickedSubject !== item.subjectId ? 'entry-other' : ''}}"
       wx:for="{{items}}" wx:key="id" data-id="{{item.id}}" bindtap="handleItemTap" hover-class="entry-pressed" hover-start-time="0" hover-stay-time="80">
       <view wx:if="{{picking && item.available}}" class="pick-mark {{item.selected ? 'mark-on' : ''}}" aria-role="checkbox" aria-checked="{{item.selected}}" aria-disabled="{{!!pickedSubject && pickedSubject !== item.subjectId}}" aria-label="选择{{item.stem}}"></view>
       <view class="entry-body">
-        <view class="entry-source">
+        <view class="entry-source {{!picking ? 'star-space' : ''}}">
           <text class="entry-type">{{item.typeText}}</text>
           <text wx:if="{{item.source}}" class="entry-bank ellipsis">{{item.source}}</text>
           <text wx:if="{{item.withImage}}" class="image-label">含图</text>
+          <button wx:if="{{type === 'favorite' && !picking}}" class="q-button saved-star" aria-label="取消收藏" data-id="{{item.id}}" catchtap="handleRemoveTap" hover-stop-propagation hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80"><view class="star-icon"></view></button>
         </view>
         <rich-content wx:if="{{item.math}}" class="entry-math" text="{{item.stem}}" format="{{item.contentFormat}}" />
         <text wx:else class="entry-stem">{{item.stem}}</text>
         <view class="entry-bottom">
-          <text wx:if="{{!subjective}}" class="mistakes {{item.wrongCount > 1 ? 'marked-mistakes' : ''}}">错 {{item.wrongCount}} 次</text>
+          <text wx:if="{{type === 'favorite'}}" class="saved-state {{item.practiced ? 'saved-done' : ''}}">{{item.statusText}}</text>
+          <text wx:elif="{{!subjective}}" class="mistakes {{item.wrongCount > 1 ? 'marked-mistakes' : ''}}">错 {{item.wrongCount}} 次</text>
           <text wx:else class="self-note">待复习</text>
           <text class="entry-date ellipsis" aria-label="{{item.dateText}}">{{item.date}}</text>
           <text wx:if="{{!item.available}}" class="offline-label">暂不可用</text>
           <block wx:elif="{{!picking}}">
-            <view class="entry-detail" aria-role="button" aria-label="查看题目和解析">看解析</view>
-            <view class="entry-redo" aria-role="button" aria-label="单题重练" data-id="{{item.id}}" catchtap="handleRedo" hover-stop-propagation hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80"><view class="book-icon icon-redo"></view>{{starting === item.id ? '准备中' : '重练'}}</view>
+            <view wx:if="{{type === 'wrong'}}" class="entry-detail" aria-role="button" aria-label="查看题目和解析">看解析</view>
+            <view class="entry-redo" aria-role="button" aria-label="{{type === 'favorite' ? item.actionText : '单题重练'}}" data-id="{{item.id}}" catchtap="handleRedo" hover-stop-propagation hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80"><view wx:if="{{type === 'wrong'}}" class="book-icon icon-redo"></view>{{starting === item.id ? '准备中' : item.actionText || '重练'}}</view>
           </block>
         </view>
       </view>

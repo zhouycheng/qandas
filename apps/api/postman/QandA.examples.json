@@ -701,6 +701,12 @@
     "body": null
   },
   {
+    "operationId": "Discovery_clearFavorites_DELETE",
+    "method": "DELETE",
+    "path": "/api/v1/me/favorites",
+    "body": null
+  },
+  {
     "operationId": "Excel_preview_POST_admin_question_banks_excel_preview",
     "method": "POST",
     "path": "/api/v1/admin/question-banks/excel/preview",
@@ -920,6 +926,12 @@
   {
     "operationId": "Learning_wrong_GET",
     "method": "GET",
+    "path": "/api/v1/me/wrong-questions",
+    "body": null
+  },
+  {
+    "operationId": "Learning_clearWrongBook_DELETE",
+    "method": "DELETE",
     "path": "/api/v1/me/wrong-questions",
     "body": null
   },

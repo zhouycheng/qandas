@@ -160,7 +160,11 @@ class OnlinePractice {
     if (cached && cached.status === 'SUBMITTED') {
       try {
         const remote = await this.required('GET', `/practice/sessions/${id}`)
-        if (remote.version <= cached.version || Object.keys(cached.assessmentCommands || {}).length) return cached
+        if (remote.version <= cached.version || Object.keys(cached.assessmentCommands || {}).length) {
+          // 收藏变化不增加练习版本。复用作答快照时仍需显示最新星标。
+          if (Array.isArray(remote.favoriteQuestionIds)) cached.favoriteQuestionIds = remote.favoriteQuestionIds
+          return cached
+        }
         remote.result = await this.required('GET', `/practice/sessions/${id}/result`)
         remote.items = remote.result.items; remote.cloudConfirmed = true
         return this.remember(await vault.seal(this.storage, await assets.completeSnapshot(this.storage, remote)), options)
@@ -317,10 +321,16 @@ class OnlinePractice {
     const routeKey = JSON.stringify(route)
     const key = `${userId}:${routeKey}`
     if (this.creating[key]) return this.creating[key]
-    this.creating[key] = this.createPracticeIntent(userId, routeKey, route).then((result) => { delete this.creating[key]; return result }, (error) => { delete this.creating[key]; throw error })
+    this.creating[key] = this.createPracticeIntent(userId, routeKey, route).catch(error => {
+      if (['FAVORITE', 'WRONG'].includes(route.selectionKind) && (error.statusCode === 404 || error.code === 'QUESTION_SCOPE_MISMATCH')) {
+        require('./remote-data-repository.js').invalidateLearning()
+        throw new Error('练习范围已更新，请返回重新选择可用题目')
+      }
+      throw error
+    }).finally(() => { delete this.creating[key] })
     return this.creating[key]
   }
-  async createPracticeIntent(userId, routeKey, options, retried = false) {
+  async createPracticeIntent(userId, routeKey, options, previousScope = null) {
     const storageKey = `qandaOnlineCreate:${userId}`
     let intents = this.storage.get(storageKey) || []
     let intent = intents.find(value => value.routeKey === routeKey)
@@ -334,6 +344,12 @@ class OnlinePractice {
       if (options.bankIds) scope.questionBankIds = bankIds
       scope.collectionChip = options.collectionChip || 'all'
       if (options.ids) { scope.questionIds = String(options.ids).split(',').filter(Boolean); scope.count = scope.questionIds.length }
+      // 预览凭据失效时保留已经选定的题，不能只按原题量随机换题。
+      if (previousScope && ['FAVORITE', 'WRONG'].includes(previousScope.selectionKind) && previousScope.questionIds && previousScope.questionIds.length) {
+        scope.questionIds = previousScope.questionIds
+        scope.count = scope.questionIds.length
+        scope.order = 'SEQUENTIAL'
+      }
       let preview = options.selectionKey ? require('./remote-data-repository.js').getScopePreview(this.storage, options.selectionKey, bankIds) : null
       if (!preview && bankIds.length > 1) preview = await this.required('POST', '/practice/scope-preview', scope)
       if (preview) { scope.questionIds = preview.selectedQuestionIds; scope.count = preview.selectedCount; scope.order = 'SEQUENTIAL' }
@@ -346,10 +362,10 @@ class OnlinePractice {
       if ([400, 404, 409, 422].includes(response.statusCode)) this.storage.set(storageKey, (this.storage.get(storageKey) || []).filter(value => value.key !== intent.key))
       if (response.statusCode === 409 && response.code === 'VERSION_CONFLICT') {
         await require('./remote-data-repository.js').loadBank(this.storage, intent.body.scope.questionBankId, { force: true })
-        if (!retried) return this.createPracticeIntent(userId, routeKey, Object.assign({}, options, { selectionKey: '' }), true)
+        if (!previousScope) return this.createPracticeIntent(userId, routeKey, Object.assign({}, options, { selectionKey: '' }), intent.body.scope)
         throw new Error('题库正在更新，请稍后重试；本次配置已保留')
       }
-      throw new Error(response.reason || '创建练习失败，请联网后重试')
+      throw Object.assign(new Error(response.reason || '创建练习失败，请联网后重试'), { statusCode: response.statusCode, code: response.code })
     }
     const snapshot = response.data
     snapshot.title = intent.title

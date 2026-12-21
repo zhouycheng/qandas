@@ -65,7 +65,7 @@ async function refreshOverview(storage, options) {
   if (!records.length) return resource(storage, 'overview', query, TTL.learning, '/me/learning-overview', data => { overviewBase = data; state.overview = data; persistSummary() }, options && options.force)
   const expected = owner
   const data = await cache.load(queryKey('overview', { ...query, sessions: records.map(s => [s.id, s.immediateOnly, s.localResult.submittedAt, s.assessmentCommands]) }), TTL.learning, async () => checked(await api.request('POST', '/me/learning-overview', { ...query, pendingSessionIds: records.filter(s => !s.immediateOnly).map(s => s.id), pendingItemIds: [...new Set(records.flatMap(s => s.localResult.items.filter(i => ['CORRECT', 'WRONG'].includes(i.outcome)).map(i => i.itemId)))], pendingQuestionIds: [...new Set(records.flatMap(s => s.localResult.items.map(i => i.question.id)))], pendingAssessmentItemIds: records.flatMap(s => Object.keys(s.assessmentCommands || {})) })), null, options && options.force)
-  if (owner !== expected) return null
+  if (!data || bind(storage) !== expected) return null
   overviewBase = data; state.overview = data; persistSummary()
   return state.overview
 }
@@ -238,7 +238,14 @@ async function refreshCollection(storage, options) {
   const path = kind === 'FAVORITE' ? '/me/favorites' : '/me/wrong-questions'
   const pageScope = queryKey(kind, { ...query, page: undefined })
   const loadPage = page => resource(storage, 'collection:' + kind, { ...query, page }, TTL.learning, path, data => {
-    state[kind === 'FAVORITE' ? 'favorites' : 'wrong'] = data.items
+    if (kind === 'FAVORITE') {
+      // 完整集合以服务端为准，分页或筛选结果只补充当前已知星标。
+      const complete = !query.subjectId && !query.questionBankId && query.chip === 'all' &&
+        page === 1 && data.items.length === data.total
+      const saved = new Map(complete ? [] : state.favorites.map(item => [item.questionId, item]))
+      for (const item of data.items) saved.set(item.questionId, { questionId: item.questionId })
+      state.favorites = Array.from(saved.values())
+    } else state.wrong = data.items
     const old = state.collectionPages[pageScope] || {}
     state.collectionPages[pageScope] = { ...(page === 1 ? {} : old), [page]: data.items }
     cacheQuestions(data.items.map(q => Object.assign({ id: q.questionId, view: 'summary' }, q)))
@@ -247,7 +254,16 @@ async function refreshCollection(storage, options) {
     resource(storage, 'collectionSummary', { kind }, TTL.learning, '/me/question-collections/summary', null, options.force),
     loadPage(kind === 'WRONG' ? 1 : query.page)
   ])
-  if (kind !== 'WRONG') return [summary, firstPage]
+  if (kind === 'FAVORITE') {
+    if (summary && summary.total === 0 && firstPage && firstPage.total === 0) {
+      // 另一台设备清空后，旧筛选缓存与在途分页不能重新发布星标。
+      runInAction(() => {
+        discardCollection(kind, queryKey('collection:FAVORITE', query))
+        state.favorites = []
+      })
+    }
+    return [summary, firstPage]
+  }
   const maxPage = Math.ceil((firstPage && firstPage.total || 0) / query.pageSize)
   let currentPage = query.page === 1 ? firstPage : null
   for (let page = 2; page <= query.page; page++) {
@@ -267,7 +283,14 @@ function collectionLocal(storage) {
   const records = localLearning.snapshots(storage, true)
   const base = overviewBase || { includedSessionIds: records.filter(s => s.cloudConfirmed).map(s => s.id) }
   const enrich = row => { const bank = getBankMeta(row.questionBankId) || {}; return { ...row, subjectId: row.subjectId || bank.subjectId, subjectName: row.subjectName || bank.subjectName || '', questionBankName: row.questionBankName || bank.name || '' } }
-  return { before: localLearning.collectionRows(base, records, false).map(enrich), after: localLearning.collectionRows(base, records, true).map(enrich) }
+  // 已同步的旧快照不能覆盖服务端最新的可用性、题库归属和题干。
+  const before = localLearning.collectionRows(base, records, false)
+  const prior = new Map(before.map(row => [row.questionId, row]))
+  const after = localLearning.collectionRows(base, records, true).filter(row => {
+    const old = prior.get(row.questionId)
+    return !old || ['lastOutcome', 'lastPracticedAt', 'wrongCount', 'rightCount', 'selfAssessment'].some(key => row[key] !== old[key])
+  })
+  return { before: after.map(row => prior.get(row.questionId)).filter(Boolean).map(enrich), after: after.map(enrich) }
 }
 function getCollection(storage, options) {
   bind(storage)
@@ -388,32 +411,72 @@ function getProgress(storage) {
 function getRecent(storage) { bind(storage); return state.recent.length ? state.recent : state.overview && state.overview.recentSession ? [state.overview.recentSession] : [] }
 function getHistory(storage) { bind(storage); return state.history }
 function getScopeMeta(id) { const b = state.banks.find((b) => b.id === id); const s = getSubjectDetail(b ? b.subjectId : id); if (!s) return null; return { scopeKey: id, subjectId: s.id, bankId: b ? b.id : '', title: b ? b.name : s.name, description: s.name, url: `/page/practice/index?subjectId=${s.id}&bankId=${b ? b.id : (s.banks[0] || {}).id || ''}` } }
-function setQuestionFavorite(storage, id, value) {
+function discardCollection(kind, currentPageKey) {
+  cache.invalidate('collection:' + kind + ':', true, currentPageKey)
+  if (!currentPageKey) cache.invalidate(queryKey('collectionSummary', { kind }), true)
+  state.collectionPages = Object.fromEntries(Object.entries(state.collectionPages).filter(([key]) => !key.startsWith(kind + ':')))
+}
+async function writeFavorite(storage, method, path, token) {
+  const sameSession = () => !!token && authRepository.getAuth(storage).token === token
+  if (!sameSession()) throw new Error('账号已切换，请重新打开收藏本')
+  bind(storage)
+  checked(await api.request(method, path, undefined, { token, shouldSend: sameSession, idempotencyKey: api.uuid() }))
+  if (!sameSession()) throw new Error('账号已切换，请重新打开收藏本')
+}
+function setQuestionFavorite(storage, id, value, token = authRepository.getAuth(storage).token) {
   const user = bind(storage)
-  return mutate(value ? 'PUT' : 'DELETE', `/me/favorites/${encodeURIComponent(id)}`).then(() => {
-    if (bind(storage) !== user) return { value, favorites: { ids: [] } }
+  return writeFavorite(storage, value ? 'PUT' : 'DELETE', `/me/favorites/${encodeURIComponent(id)}`, token).then(() => {
+    if (bind(storage) !== user || sessionToken !== token) return { value, favorites: { ids: [] } }
     runInAction(() => {
       state.favorites = state.favorites.filter(q => q.questionId !== id).concat(value ? [{ questionId: id }] : [])
       invalidateLearning()
+      if (!value) discardCollection('FAVORITE')
     })
     return { value, favorites: getFavorites(storage) }
   })
 }
 function addQuestionFavorite(storage, id) { return setQuestionFavorite(storage, id, true) }
-function removeQuestionFavorite(storage, id) { return setQuestionFavorite(storage, id, false) }
+function removeQuestionFavorite(storage, id, token) { return setQuestionFavorite(storage, id, false, token) }
 function toggleQuestionFavorite(storage, id) { bind(storage); return setQuestionFavorite(storage, id, !state.favorites.some(q => q.questionId === id)) }
 function removeQuestionFavorites(storage, ids) { return ids.reduce((p, id) => p.then(() => removeQuestionFavorite(storage, id)), Promise.resolve()) }
-async function clearFavorites(storage) {
-  const user = bind(storage)
-  while (bind(storage) === user) {
-    const page = await get('/me/favorites', { page: 1, pageSize: 100 })
-    if (bind(storage) !== user) throw new Error('账号已切换，已停止清理收藏')
-    if (!page.items.length) return
-    for (const item of page.items) {
-      if (bind(storage) !== user) throw new Error('账号已切换，已停止清理收藏')
-      await removeQuestionFavorite(storage, item.questionId)
+async function clearWrongBook(storage, token) {
+  const sameSession = () => !!token && authRepository.getAuth(storage).token === token
+  if (!sameSession()) throw new Error('账号已切换，请重新打开错题本')
+  bind(storage)
+  const overview = localLearning.snapshots(storage, true).length ? await refreshOverview(storage, { force: true }) : {}
+  if (!sameSession()) throw new Error('账号已切换，请重新打开错题本')
+  if (!overview || localLearning.hasPendingReview(storage, overview)) throw new Error('错题还在同步，请稍后再清空')
+  checked(await api.request('DELETE', '/me/wrong-questions', undefined, { token, shouldSend: sameSession, idempotencyKey: api.uuid() }))
+  if (!sameSession()) throw new Error('账号已切换，请重新打开错题本')
+  runInAction(() => {
+    invalidateLearning()
+    discardCollection('WRONG')
+    state.wrong = []
+    state.mastered = []
+    const overview = overviewBase || state.overview
+    if (overview) {
+      const reset = rows => (rows || []).map(row => ({ ...row, wrongCount: 0, rightCount: 0, selfAssessment: null }))
+      overviewBase = { ...overview, wrongBookCount: 0, masteredCount: 0,
+        questionFacts: reset(overview.questionFacts), collectionQuestionFacts: reset(overview.collectionQuestionFacts) }
+      state.overview = overviewBase
+      persistSummary()
     }
-  }
+  })
+}
+async function clearFavorites(storage, token) {
+  await writeFavorite(storage, 'DELETE', '/me/favorites', token)
+  if (authRepository.getAuth(storage).token !== token) return
+  runInAction(() => {
+    invalidateLearning()
+    discardCollection('FAVORITE')
+    state.favorites = []
+    const overview = overviewBase || state.overview
+    if (overview) {
+      overviewBase = { ...overview, favoriteCount: 0 }
+      state.overview = overviewBase
+      persistSummary()
+    }
+  })
 }
 function searchQuestions(storage, keyword, page, kind) {
   const user = bind(storage)
@@ -446,7 +509,7 @@ function saveProfile(storage, patch) {
     return refreshProfile(storage, { force: true }).then(result => { scope = scopeKey(authRepository.getAuth(storage)); return result })
   })
 }
-module.exports = { searchQuestions, addQuestionFavorite, removeQuestionFavorite, getBankMeta, invalidateLearning, enable, isEnabled, bind, refresh, refreshCatalog, refreshProfile, mapQuestion, cacheQuestions, loadQuestion, getSubjectSummaries, getSubjectDetail, getCatalogStats, getBankQuiz, getSubjectQuiz, getQuestionIndex, findQuestionEntries, getFavorites, getWrongBook, getDailyLog, getStudyTime, getStatistics, getProgress, getRecent, getHistory, getScopeMeta, toggleQuestionFavorite, removeQuestionFavorites, clearFavorites, getProfile, getColleges, loadMajors, saveProfile }
+module.exports = { searchQuestions, addQuestionFavorite, removeQuestionFavorite, getBankMeta, invalidateLearning, enable, isEnabled, bind, refresh, refreshCatalog, refreshProfile, mapQuestion, cacheQuestions, loadQuestion, getSubjectSummaries, getSubjectDetail, getCatalogStats, getBankQuiz, getSubjectQuiz, getQuestionIndex, findQuestionEntries, getFavorites, getWrongBook, getDailyLog, getStudyTime, getStatistics, getProgress, getRecent, getHistory, getScopeMeta, toggleQuestionFavorite, removeQuestionFavorites, clearWrongBook, clearFavorites, getProfile, getColleges, loadMajors, saveProfile }
 module.exports.getAnnouncements = getAnnouncements
 module.exports.getAnnouncementPreview = getAnnouncementPreview
 module.exports.getRecommendations = getRecommendations

@@ -9,9 +9,9 @@
   </sql>
   <sql id="questionFacts">
     WITH facts AS (
-      SELECT i.question_id,i.outcome judgment,s.submitted_at completed_at,s.status session_status,
+      SELECT i.question_id,i.wrong_book_cleared,i.outcome judgment,s.submitted_at completed_at,s.status session_status,
         CASE WHEN ${immediate} AND s.feedback='IMMEDIATE' THEN coalesce(i.confirmed_at,s.submitted_at,s.updated_at) ELSE s.submitted_at END submitted_at,s.id session_id,
-        bool_or(s.auto_add_wrong_book AND i.outcome='WRONG') OVER (
+        bool_or(NOT i.wrong_book_cleared AND s.auto_add_wrong_book AND i.outcome='WRONG') OVER (
           PARTITION BY i.question_id ORDER BY CASE WHEN ${immediate} AND s.feedback='IMMEDIATE' THEN coalesce(i.confirmed_at,s.submitted_at,s.updated_at) ELSE s.submitted_at END,s.id
           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
         ) wrong_book_member,
@@ -20,11 +20,11 @@
       WHERE s.user_id=#{userId} AND (s.status='SUBMITTED' OR (${immediate} AND s.feedback='IMMEDIATE' AND i.confirmed AND i.outcome IN ('CORRECT','WRONG'))) AND i.outcome IN ('CORRECT','WRONG','SELF_RATED','READ')
       <if test="_parameter.containsKey('pendingFactIds')">AND i.question_id IN <foreach collection="pendingFactIds" item="id" open="(" close=")" separator=",">#{id}</foreach></if>
     ), totals AS (
-      SELECT question_id,count(*) FILTER(WHERE judgment='CORRECT') right_count,
-        count(*) FILTER(WHERE judgment='WRONG' AND wrong_book_member) wrong_count
+      SELECT question_id,count(*) FILTER(WHERE NOT wrong_book_cleared AND judgment='CORRECT') right_count,
+        count(*) FILTER(WHERE NOT wrong_book_cleared AND judgment='WRONG' AND wrong_book_member) wrong_count
       FROM facts GROUP BY question_id
     ), self_facts AS (
-      SELECT i.question_id,'SELF_RATED' judgment,i.self_assessment,s.submitted_at,
+      SELECT i.question_id,'SELF_RATED' judgment,CASE WHEN NOT i.wrong_book_cleared THEN i.self_assessment END self_assessment,s.submitted_at,
         row_number() OVER(PARTITION BY i.question_id ORDER BY s.submitted_at DESC,s.id DESC) rn
       FROM practice_item i JOIN practice_session s ON s.id=i.session_id
       WHERE s.user_id=#{userId} AND s.status='SUBMITTED' AND i.outcome='SELF_RATED' AND i.self_assessment IS NOT NULL

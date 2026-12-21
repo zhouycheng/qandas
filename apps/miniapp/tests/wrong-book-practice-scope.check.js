@@ -19,9 +19,8 @@ async function main() {
   assert.strictEqual(requestedScope.selectionKind, 'WRONG')
   assert.strictEqual(requestedScope.count, 20)
   assert(result.command.url.includes('count=2'))
-  assert.strictEqual(vm.toggleManage(), null, '错题本不进入收藏管理模式')
-  assert.strictEqual(vm.removeItem('question'), null)
-  assert.strictEqual(vm.clearFavorites(), null)
+  assert.strictEqual(vm.prepareCollectionChange('question'), null)
+  assert.strictEqual(vm.prepareClearFavorites(), null)
   let definition, practiced = false
   global.Page = value => { definition = value }
   require('../miniprogram/page/wrong-book/index.js')

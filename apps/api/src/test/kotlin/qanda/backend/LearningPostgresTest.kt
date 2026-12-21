@@ -31,6 +31,129 @@ import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 
 class LearningPostgresTest : PostgresFixture() {
+    @Test fun `miniapp practices eligible favorites across pages and clears only this students favorites`() {
+        val s=student()
+        val other=student()
+        val first=fixture()
+        val second=fixture()
+        fun extraBank(name: String): Fixture {
+            val bank=id(call("POST","/admin/question-banks",mapOf("subjectId" to first.subject,"name" to name)))
+            val questions=listOf("SINGLE_CHOICE","TRUE_FALSE").map { id(call("POST","/admin/questions",question(bank,it))) }
+            val version=call("GET","/admin/question-banks/$bank")["version"].asLong()
+            call("PUT","/admin/question-banks/$bank/publication",mapOf("expectedVersion" to version,"status" to "PUBLISHED"))
+            return Fixture(first.subject,bank,questions)
+        }
+        val extra=extraBank("同科目练习")
+        val removed=extraBank("已删除题库")
+        val session=createPractice(s,first)
+        val changes=answers(session).mapIndexed { index, answer ->
+            if (session["items"][index]["question"]["type"].asText()=="SINGLE_CHOICE")
+                answer + ("answer" to mapOf("optionKeys" to listOf("B"))) else answer
+        }
+        finish("/practice/sessions/${id(session)}/finish",mapOf("expectedVersion" to 1,"durationSeconds" to 0,
+            "writerToken" to session["writer"]["writerToken"].asText(),"items" to changes),s.token)
+        val path="/me/favorites"
+        for (q in first.questions+second.questions+extra.questions+removed.questions) call("PUT","$path/$q",token=s.token)
+        call("PUT","$path/${first.questions.first()}",token=other.token)
+        val version=call("GET","/admin/question-banks/${removed.bank}")["version"].asLong()
+        call("DELETE","/admin/question-banks/${removed.bank}?expectedVersion=$version")
+        call("POST","/practice/scope-preview",mapOf("selectionKind" to "FAVORITE","questionBankId" to removed.bank),s.token,404)
+        call("DELETE",path,token=null,status=401)
+        val report=evidenceDir.resolve("miniapp-favorites.json")
+        Files.createDirectories(report.parent)
+        val builder=ProcessBuilder("node","../miniapp/tests/live-wrong-book.cjs").redirectErrorStream(true).redirectOutput(report.toFile())
+        builder.environment().putAll(mapOf("QANDA_TEST_URL" to "http://127.0.0.1:$port","QANDA_TEST_TOKEN" to s.token,
+            "QANDA_TEST_USER_ID" to s.id.toString(),"QANDA_TEST_BANK_ID" to first.bank.toString(),"QANDA_TEST_SUBJECT" to first.subject.toString(),
+            "QANDA_TEST_FAVORITE_BANK" to extra.bank.toString()))
+        val process=builder.start()
+        if(!process.waitFor(60,java.util.concurrent.TimeUnit.SECONDS)) { process.destroyForcibly();fail<Unit>("收藏本联调超时") }
+        assertEquals(0,process.exitValue(),Files.readString(report))
+        assertTrue(json.readTree(Files.readString(report))["passed"].asBoolean())
+        val overview=call("GET","/me/learning-overview",token=s.token)
+        assertEquals(0,overview["favoriteCount"].asInt())
+        assertEquals(1,overview["wrongBookCount"].asInt())
+        assertEquals(1,overview["practiceCount"].asInt())
+        assertEquals(1,call("GET",path,token=other.token)["total"].asInt())
+        val key=UUID.randomUUID()
+        call("PUT","$path/${first.questions.first()}",token=s.token)
+        assertEquals(1,call("DELETE",path,token=s.token,key=key)["removedCount"].asInt())
+        call("PUT","$path/${first.questions.first()}",token=s.token)
+        call("DELETE",path,token=s.token,key=key)
+        assertEquals(1,call("GET",path,token=s.token)["total"].asInt(),"重放清空请求不得影响新收藏")
+    }
+
+    @Test fun `clear excludes confirmed items across finish and retries but keeps learning history`() {
+        val f=fixture()
+        val learner=student()
+        val other=student()
+        val path="/me/wrong-questions"
+        fun mistake(s: Student): JsonNode {
+            val session=createPractice(s,f,"IMMEDIATE")
+            val item=session["items"].first { it["question"]["id"].asText()==f.questions.first().toString() }
+            val change=mapOf("itemId" to item["itemId"].asText(),"answer" to mapOf("optionKeys" to listOf("B")),"confirmed" to true)
+            progress("/practice/sessions/${id(session)}/sync-commands",progressBody(session)+mapOf("items" to listOf(change)),s.token)
+            return session
+        }
+        val session=mistake(learner)
+        mistake(other)
+        val key=UUID.randomUUID()
+        call("DELETE",path,token=null,status=401)
+        call("DELETE",path,token=learner.token,key=key)
+        val result=finish("/practice/sessions/${id(session)}/finish",mapOf("expectedVersion" to 2,"durationSeconds" to 0,"writerToken" to session["writer"]["writerToken"].asText()),learner.token)
+        assertEquals(1,result["objective"]["wrong"].asInt())
+        assertEquals(0,call("GET",path,token=learner.token)["total"].asInt())
+        assertEquals(1,call("GET",path,token=other.token)["total"].asInt())
+        val bank=call("GET","/question-banks?subjectId=${f.subject}&includeProgress=true",token=learner.token)["items"].first()
+        assertEquals(0,bank["progress"]["wrongBookCount"].asInt())
+        assertEquals(1,bank["progress"]["wrongCount"].asInt())
+        mistake(learner)
+        call("DELETE",path,token=learner.token,key=key)
+        assertEquals(1,call("GET",path,token=learner.token)["items"].single()["wrongCount"].asInt())
+    }
+
+    @Test fun `miniapp retries a subject with a deleted bank and clears both collections across pages`() {
+        val s=student()
+        val f=fixture()
+        val second=fixture()
+        val deleted=id(call("POST","/admin/question-banks",mapOf("subjectId" to f.subject,"name" to "旧题库")))
+        val ids=listOf("SINGLE_CHOICE","MULTIPLE_CHOICE","TRUE_FALSE","SHORT_ANSWER").map { id(call("POST","/admin/questions",question(deleted,it))) }
+        fun version()=call("GET","/admin/question-banks/$deleted")["version"].asLong()
+        call("PUT","/admin/question-banks/$deleted/publication",mapOf("expectedVersion" to version(),"status" to "PUBLISHED"))
+        for (source in listOf(f,second,Fixture(f.subject,deleted,ids))) {
+            val session=createPractice(s,source)
+            val changes=session["items"].map { item ->
+                val answer=when(item["question"]["type"].asText()) {
+                    "SHORT_ANSWER" -> mapOf("text" to "待自评")
+                    "TRUE_FALSE" -> mapOf("value" to true)
+                    else -> mapOf("optionKeys" to listOf("C"))
+                }
+                mapOf("itemId" to item["itemId"].asText(),"answer" to answer,"confirmed" to true)
+            }
+            val path="/practice/sessions/${id(session)}"
+            val result=finish("$path/finish",mapOf("expectedVersion" to 1,"durationSeconds" to 0,"writerToken" to session["writer"]["writerToken"].asText(),"items" to changes),s.token)
+            val essay=result["items"].first { it["question"]["type"].asText()=="SHORT_ANSWER" }
+            call("PUT","$path/items/${essay["itemId"].asText()}/self-assessment",mapOf("expectedVersion" to result["version"].asLong(),"assessment" to "WRONG"),s.token)
+        }
+        call("PUT","/me/favorites/${f.questions.first()}",token=s.token)
+        call("DELETE","/admin/question-banks/$deleted?expectedVersion=${version()}")
+        call("POST","/practice/scope-preview",mapOf("selectionKind" to "WRONG","questionBankId" to f.bank,"questionBankIds" to listOf(f.bank,deleted)),s.token,404)
+        val report=evidenceDir.resolve("miniapp-wrong-book.json")
+        Files.createDirectories(report.parent)
+        val builder=ProcessBuilder("node","../miniapp/tests/live-wrong-book.cjs").redirectErrorStream(true).redirectOutput(report.toFile())
+        builder.environment().putAll(mapOf("QANDA_TEST_URL" to "http://127.0.0.1:$port","QANDA_TEST_TOKEN" to s.token,
+            "QANDA_TEST_USER_ID" to s.id.toString(),"QANDA_TEST_BANK_ID" to f.bank.toString(),"QANDA_TEST_SUBJECT" to f.subject.toString()))
+        val process=builder.start()
+        if(!process.waitFor(60,java.util.concurrent.TimeUnit.SECONDS)) { process.destroyForcibly();fail<Unit>("错题本联调超时") }
+        assertEquals(0,process.exitValue(),Files.readString(report))
+        assertTrue(json.readTree(Files.readString(report))["passed"].asBoolean())
+        val overview=call("GET","/me/learning-overview",token=s.token)
+        assertEquals(0,overview["wrongBookCount"].asInt())
+        assertEquals(9,overview["wrongCount"].asInt())
+        assertEquals(3,overview["selfRatedWrongCount"].asInt())
+        assertEquals(1,overview["favoriteCount"].asInt())
+        assertEquals(0,call("POST","/practice/scope-preview",mapOf("selectionKind" to "WRONG","questionBankId" to f.bank),s.token)["availableCount"].asInt())
+    }
+
     @Test fun `immediate confirmed mistakes enter collections before finish without duplicate scoring`() {
         for(feedback in listOf("IMMEDIATE","AFTER_FINISH")) {
             val learner=student();val f=fixture();val session=createPractice(learner,f,feedback)
