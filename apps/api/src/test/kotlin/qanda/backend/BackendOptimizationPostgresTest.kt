@@ -247,11 +247,23 @@ class BackendOptimizationPostgresTest : PostgresFixture() {
                 assertEquals(totals.recentCount,result.recentCount);assertEquals(totals.practicedCount,result.practicedCount)
                 assertEquals(totals.total-totals.practicedCount,result.pendingCount)
                 assertEquals(totals.rightCount,result.rightCount);assertEquals(totals.wrongCount,result.wrongCount)
+                // 冻结查询不含可练习数量。本组数据只有一个公开题库，所有题目均启用。
+                facets.single().apply {
+                    practicedCount=totals.practicedCount
+                    availablePracticedCount=totals.practicedCount
+                    availableCount=totals.total
+                    availableRepeatCount=totals.repeatCount
+                    availableRecentCount=totals.recentCount
+                }
                 assertEquals(json.valueToTree<JsonNode>(facets),json.valueToTree<JsonNode>(result.facets))
                 if(kind=="WRONG") {
                     val subjective=p+mapOf("f" to filter.copy(chip="subjective"))
                     assertEquals(baseline<Long>("LearningReadMapper.collectionCount",subjective),result.subjectiveCount)
                     val subjectiveFacets: List<CollectionFacet> = factory.openSession().use { it.selectList("baseline.learning.LearningReadMapper.collectionFacets",subjective) }
+                    subjectiveFacets.forEach {
+                        it.availableCount=it.count; it.availableRecentCount=it.count
+                        it.practicedCount=it.count; it.availablePracticedCount=it.count
+                    }
                     assertEquals(json.valueToTree<JsonNode>(subjectiveFacets),json.valueToTree<JsonNode>(result.subjectiveFacets))
                 }
             }

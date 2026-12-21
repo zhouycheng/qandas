@@ -1,0 +1,101 @@
+// Only the isolated PostgreSQL fixture supplies this account.
+const assert = require('node:assert/strict')
+const api = require('../miniprogram/repositories/api-transport.js')
+const remote = require('../miniprogram/repositories/remote-data-repository.js')
+const auth = require('../miniprogram/repositories/auth-repository.js')
+const online = require('../miniprogram/repositories/online-practice.js')
+const { WrongBookViewModel } = require('../miniprogram/viewmodels/wrong-book-viewmodel.js')
+const { PracticeViewModel } = require('../miniprogram/viewmodels/practice-viewmodel.js')
+const env = process.env
+assert.match(env.QANDA_TEST_URL, /^http:\/\/127\.0\.0\.1:\d+$/)
+const values = new Map()
+const storage = require('./helpers/encrypted-storage.js').encrypted({
+  get: key => structuredClone(values.get(key)), set: (key, value) => values.set(key, structuredClone(value)),
+  remove: key => values.delete(key), keys: () => [...values.keys()]
+})
+global.wx = { request(options) {
+  const url = new URL(options.url)
+  const read = options.method === 'GET'
+  if (read) Object.entries(options.data).forEach(([key, value]) => url.searchParams.set(key, value))
+  fetch(url, { method: options.method, headers: options.header, body: read ? undefined : JSON.stringify(options.data) })
+    .then(async response => options.success({ statusCode: response.status, data: await response.json() }))
+    .catch(error => options.fail({ errMsg: error.message }))
+} }
+async function favorites(book) {
+  book.load({ type: 'favorite' })
+  const first = (await book.refreshRemote()).data
+  assert.equal(first.collectionError, '')
+  assert.equal(first.items.length, 5)
+  assert.equal(first.totalCount, 12)
+  assert.deepEqual(first.chips.map(x => x.count), [12, 8, 4])
+  assert.equal(book.createPracticeCommand().command.type, 'pickSubject')
+  const subjectId = env.QANDA_TEST_SUBJECT
+  const start = await book.createPracticeCommand({ subjectId })
+  const route = Object.fromEntries(new URLSearchParams(start.command.url.split('?')[1]))
+  assert.equal(route.selectionKind, 'FAVORITE')
+  assert.deepEqual(route.bankIds.split(',').sort(), [env.QANDA_TEST_BANK_ID, env.QANDA_TEST_FAVORITE_BANK].sort())
+  const practice = new PracticeViewModel({ storage })
+  assert.equal((await practice.load(route)).data.total, 6)
+  book.setSubject(subjectId)
+  await book.refreshRemote()
+  await book.loadMore()
+  const subject = book.buildViewData()
+  assert.deepEqual(subject.chips.map(x => x.count), [8, 4, 4])
+  assert.equal(subject.items.filter(x => !x.available).length, 2)
+  for (const [chip, bank, count] of [['pending', env.QANDA_TEST_FAVORITE_BANK, 2], ['practiced', env.QANDA_TEST_BANK_ID, 4]]) {
+    book.setChip(chip)
+    const view = (await book.refreshRemote()).data
+    assert.deepEqual(view.eligible[0].bankIds, [bank])
+    const preview = await book.createPracticeCommand()
+    const target = new URLSearchParams(preview.command.url.split('?')[1])
+    assert.equal(target.get('collectionChip'), chip)
+    assert.equal(Number(target.get('count')), count)
+  }
+  const cleared = await book.prepareClearFavorites()()
+  assert.equal(cleared.data.collectionError, '')
+  assert.equal(cleared.data.totalCount, 0)
+  assert.equal(cleared.data.activeChip, 'all')
+  assert.equal(cleared.data.subjectFilter, 'all')
+  assert.equal(cleared.data.items.length, 0)
+  assert.equal((await book.reload()).data.items.length, 0)
+  console.log(JSON.stringify({ passed: true, favorites: 12, unavailable: 2, practice: 6, remaining: 0 }))
+}
+
+async function main() {
+  auth.saveAuth(storage, { provider: 'email', userId: env.QANDA_TEST_USER_ID, token: env.QANDA_TEST_TOKEN })
+  api.configure({ baseUrl: env.QANDA_TEST_URL, tokenProvider: () => auth.getAuth(storage).token })
+  remote.enable(true)
+  online.enable(storage)
+  const book = new WrongBookViewModel({ storage })
+  if (env.QANDA_TEST_FAVORITE_BANK) return favorites(book)
+  book.load()
+  const first = (await book.refreshRemote()).data
+  assert.equal(first.collectionError, '')
+  assert.equal(first.items.length, 5)
+  assert.equal(first.objectiveCount, 9)
+  assert.equal(first.subjectiveCount, 3)
+  assert.equal(book.createPracticeCommand().command.type, 'pickSubject')
+  const retry = await book.createPracticeCommand({ subjectId: env.QANDA_TEST_SUBJECT })
+  const route = Object.fromEntries(new URLSearchParams(retry.command.url.split('?')[1]))
+  assert.equal(route.bankId, env.QANDA_TEST_BANK_ID)
+  assert.equal(route.bankIds, undefined)
+  const practice = new PracticeViewModel({ storage })
+  const view = await practice.load(route)
+  assert.equal(view.data.total, 3)
+  await book.loadMore()
+  assert.equal(book.buildViewData().items.filter(row => !row.available).length, 3)
+  book.setChip('subjective')
+  book.setSubject(env.QANDA_TEST_SUBJECT)
+  await book.refreshRemote()
+  assert.equal(book.buildViewData().items.length, 2)
+  const cleared = await book.prepareClearWrongBook()()
+  assert.equal(cleared.data.collectionError, '')
+  assert.equal(cleared.data.objectiveCount, 0)
+  assert.equal(cleared.data.subjectiveCount, 0)
+  assert.equal(cleared.data.items.length, 0)
+  assert.equal(cleared.data.subjectFilter, 'all')
+  assert.equal(book.setChip('subjective').data.items.length, 0)
+  assert.equal((await book.refreshRemote({ force: true })).data.filteredCount, 0)
+  console.log(JSON.stringify({ passed: true, objective: 9, subjective: 3, unavailable: 3, retried: 3, remaining: 0 }))
+}
+main().catch(error => { console.error(error); process.exitCode = 1 }).finally(() => online.current()?.queue?.stop())

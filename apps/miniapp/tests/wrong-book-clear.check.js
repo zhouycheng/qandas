@@ -1,0 +1,122 @@
+const assert = require('node:assert/strict')
+const { WrongBookViewModel } = require('../miniprogram/viewmodels/wrong-book-viewmodel.js')
+const { StatsViewModel } = require('../miniprogram/viewmodels/stats-viewmodel.js')
+const remote = require('../miniprogram/repositories/remote-data-repository.js')
+const api = require('../miniprogram/repositories/api-transport.js')
+const auth = require('../miniprogram/repositories/auth-repository.js')
+const values = new Map()
+const storage = { get: key => values.get(key), set: (key, value) => values.set(key, value), remove: key => values.delete(key) }
+const login = token => auth.saveAuth(storage, { userId: token, provider: 'email', token })
+const facet = { subjectId: 'a', questionBankId: 'public', subjectName: '课程', questionBankName: '公开', count: 6, availableCount: 6, availableRepeatCount: 6, availableRecentCount: 0 }
+const old = { ...facet, questionBankId: 'old', count: 1, availableCount: 1, availableRepeatCount: 0, availableRecentCount: 1 }
+const items = Array.from({ length: 5 }, (_, i) => ({ ...facet, questionId: String(i), available: true, wrongCount: 2, type: 'TRUE_FALSE' }))
+let attempts = 0, deletes = 0, fail = false, cleared = false, modal, synced = false
+const toasts = []
+api.request = async (method, path, data, options) => {
+  if (method === 'DELETE') {
+    assert.equal(path, '/me/wrong-questions')
+    assert.ok(options.idempotencyKey)
+    assert.equal(options.token, 'u1')
+    deletes++
+    if (fail) return { ok: false, statusCode: 503, reason: '稍后重试' }
+    cleared = true
+    return { ok: true, data: { cleared: true } }
+  }
+  if (path === '/practice/scope-preview') {
+    if (++attempts === 1) {
+      assert.deepEqual(data.questionBankIds, ['public', 'old'])
+      old.availableCount = 0
+      old.availableRecentCount = 0
+      return { ok: false, statusCode: 404, reason: '资源不存在或不可访问' }
+    }
+    assert.equal(data.questionBankId, 'public')
+    assert.equal(data.questionBankIds, undefined)
+    return { ok: true, data: { availableCount: 6, selectedCount: 6 } }
+  }
+  if (path === '/me/learning-overview') return { ok: true, data: {
+    wrongCount: 7, wrongBookCount: cleared ? 0 : 7, favoriteCount: 1,
+    includedSessionIds: ['essay'], includedItemIds: synced ? ['i0'] : [], collectionQuestionFacts: synced ? [
+      { questionId: '0', judgment: 'WRONG', lastPracticedAt: '2026-11-01T00:00:00Z', wrongCount: cleared ? 0 : 2, rightCount: 0 }
+    ] : []
+  } }
+  if (path === '/me/question-collections/summary') return { ok: true, data: cleared ? { total: 0, facets: [] } :
+    { total: 7, facets: [facet, { ...old }], subjectiveCount: 1, subjectiveFacets: [old] } }
+  assert.equal(path, '/me/wrong-questions')
+  return { ok: true, data: cleared ? { total: 0, items: [] } : { total: 7, items } }
+}
+async function main() {
+  let definition
+  global.Page = value => { definition = value }
+  require('../miniprogram/page/wrong-book/index.js')
+  global.wx = { showModal: options => { modal = options }, pageScrollTo() {}, showToast: options => toasts.push(options.title) }
+  remote.enable(true)
+  login('u1')
+  const vm = new WrongBookViewModel({ storage })
+  vm.load()
+  await remote.refreshOverview(storage)
+  await vm.refreshRemote()
+  vm.setChip('repeat')
+  assert.deepEqual((await vm.refreshRemote()).data.eligible[0].bankIds, ['public'])
+  vm.setChip('recent')
+  assert.deepEqual((await vm.refreshRemote()).data.eligible[0].bankIds, ['old'])
+  vm.setChip('all')
+  assert.equal((await vm.createPracticeCommand()).command.type, 'navigate')
+  assert.equal(attempts, 2, '题库下架后刷新范围并仅重试一次')
+  vm.setSubject('a', 'public')
+  const page = { ...definition, viewModel: vm, data: (await vm.refreshRemote()).data, setData(patch) { Object.assign(this.data, patch) } }
+  page.handleClearBook()
+  assert.match(modal.content, /所有科目.*客观错题.*主观复习/)
+  await modal.success({ confirm: false })
+  assert.equal(deletes, 0)
+  page.handleClearBook()
+  login('u2')
+  await modal.success({ confirm: true })
+  assert.equal(deletes, 0, '确认前切换账号不发送请求')
+  login('u1')
+  storage.set('qandaPracticeRecords:u1', { essay: {} })
+  for (const [field, command] of [['localResult', { value: 'WRONG' }], ['result', { body: { assessment: 'WRONG' } }],
+    ['result', { body: { assessment: 'CORRECT' }, nextValue: 'WRONG' }]]) {
+    storage.set('qandaOnline:u1:essay', { id: 'essay', cloudConfirmed: true, assessmentCommands: { short: command },
+      items: [{ itemId: 'short', question: { id: 'essay1', type: 'SHORT_ANSWER' } }],
+      [field]: { items: [{ itemId: 'short', outcome: 'SELF_RATED', selfAssessment: 'WRONG' }] } })
+    await assert.rejects(vm.prepareClearWrongBook()(), /同步/)
+    assert.equal(deletes, 0, '待上传的主观自评不能在清空后重新收录')
+  }
+  storage.set('qandaPracticeRecords:u1', { session: {} })
+  storage.set('qandaOnline:u1:session', {
+    id: 'session', questionBankId: 'public', route: { subjectId: 'a' },
+    items: [{ itemId: 'i0', question: { id: '0', type: 'TRUE_FALSE', stem: '旧题干' } }],
+    immediateFacts: [{ itemId: 'i0', outcome: 'WRONG', confirmedAt: '2026-11-01T00:00:00Z' }]
+  })
+  page.handleClearBook()
+  await modal.success({ confirm: true })
+  assert.match(toasts.pop(), /同步/)
+  assert.equal(deletes, 0, '尚未同步的即时错题不能被静默忽略')
+  synced = true
+  await vm.refreshRemote({ force: true })
+  assert.ok(vm.buildViewData().items.every(item => item.stem !== '旧题干'), '已同步快照不能覆盖当前题干')
+  fail = true
+  page.handleClearBook()
+  await modal.success({ confirm: true })
+  assert.equal(page.data.items.length, 5)
+  assert.equal(page.data.bankFilter, 'public')
+  assert.equal(toasts.pop(), '稍后重试')
+  fail = false
+  page.handleClearBook()
+  const pending = modal.success({ confirm: true })
+  const original = modal
+  page.handleClearBook()
+  assert.equal(original, modal)
+  await pending
+  assert.equal(deletes, 2, '一次失败和一次成功')
+  assert.equal(page.data.items.length, 0)
+  assert.equal(page.data.bankFilter, '')
+  assert.equal(page.data.subjectiveCount, 0)
+  assert.equal(vm.setChip('repeat').data.items.length, 0, '不重用清空前的筛选缓存')
+  assert.equal(remote.getOverview(storage).wrongCount, 7)
+  assert.equal(new StatsViewModel({ storage }).load().data.entries.wrong.value, '0')
+  vm.load({ type: 'favorite' })
+  assert.equal(vm.prepareClearWrongBook(), null)
+  console.log('错题本下架重试、按条件选库、清空确认、账号隔离、失败保留与复盘计数通过')
+}
+main().catch(error => { console.error(error); process.exitCode = 1 })

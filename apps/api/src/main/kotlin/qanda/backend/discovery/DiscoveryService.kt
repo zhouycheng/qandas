@@ -14,11 +14,13 @@ import java.util.UUID
 
 data class RecommendedBank(val bank: BankView,val reasons: List<String>)
 data class Recommendation(val subject: SubjectView,val banks: List<RecommendedBank>)
+data class ClearFavoritesResult(val removedCount: Int)
 data class FavoriteView(val questionId: UUID,val questionBankId: UUID,val stem: String,val type: String,val available: Boolean,val createdAt: Instant,val subjectId: UUID?=null,val subjectName: String?=null,val questionBankName: String?=null,val practiced: Boolean?=null,val contentFormat: String="PLAIN_TEXT",val presentation: String="STANDARD")
 
 @Service
 @Transactional
 class DiscoveryService(private val sql: DiscoveryMapper,private val catalog: CatalogService,private val identity: IdentityService,private val content: ContentService) {
+    fun clearFavorites(userId: UUID) = ClearFavoritesResult(sql.clearFavorites(userId))
     fun favorite(actor: Actor,id: UUID,enabled: Boolean): MutationResult {
         if(enabled) content.question(actor,id)
         if(enabled) sql.favorite(actor.id,id) else sql.unfavorite(actor.id,id)

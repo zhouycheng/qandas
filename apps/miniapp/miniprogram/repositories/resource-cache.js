@@ -5,10 +5,10 @@ function createResourceCache() {
   const pending = new Map()
   let generation = 0
   function clear() { generation += 1; pending.clear(); runInAction(() => entries.clear()) }
-  function invalidate(prefix) {
+  function invalidate(prefix, dropData = false, exceptKey) {
     runInAction(() => entries.forEach((entry, key) => {
-      if (key.indexOf(prefix) === 0) {
-        entries.set(key, Object.assign({}, entry, { at: 0, revision: (entry.revision || 0) + 1 }))
+      if (key !== exceptKey && key.indexOf(prefix) === 0) {
+        entries.set(key, Object.assign({}, dropData === true ? { status: 'idle', data: null, error: '' } : entry, { at: 0, revision: (entry.revision || 0) + 1 }))
         pending.delete(key)
       }
     }))

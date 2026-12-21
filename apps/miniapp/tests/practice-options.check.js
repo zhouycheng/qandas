@@ -22,6 +22,23 @@ async function main() {
   }
   const store = memory()
   assert.equal(defaultPreset(preferences.getPreferences(store)).name, '日常练习')
+  assert.equal(defaultPreset(preferences.getPreferences(store)).count, 'ALL')
+  const legacyStore = memory()
+  const old = normalizePreferences({ fontSize: 'large' })
+  old.practicePresets[0].count = 20
+  legacyStore.set('qandaPreferences:guest', old)
+  assert.equal(defaultPreset(preferences.getPreferences(legacyStore)).count, 'ALL')
+  assert.equal(preferences.getPreferences(legacyStore).fontSize, 'large')
+  preferences.savePreferences(legacyStore, old)
+  assert.equal(defaultPreset(preferences.getPreferences(legacyStore)).count, 20, '升级后允许自行保存题量')
+  auth.saveAuth(legacyStore, { userId: 'alice', provider: 'email', token: 'test' })
+  old.practicePresets.push({ ...old.practicePresets[0], id: 'extra', name: '全部练习', count: 'ALL' })
+  legacyStore.set('qandaPreferences:account:alice', { preferences: old, revision: 2, version: 3 })
+  const migrated = preferences.getPreferences(legacyStore)
+  assert.equal(migrated.defaultPracticePresetId, 'extra')
+  assert.equal(migrated.practicePresets[0].count, 20)
+  preferences.savePreferences(legacyStore, old)
+  assert.equal(defaultPreset(preferences.getPreferences(legacyStore)).count, 20)
   for (const [total, expected] of [[8, ['ALL']], [25, [5, 10, 20, 'ALL']], [80, [10, 20, 40, 'ALL']], [165, [20, 40, 80, 'ALL']]]) assert.deepEqual(countOptions(total, 20).map(o => o.value), expected)
   assert(countOptions(1500, 20).at(-1).disabled)
   assert.equal(timeLimitSeconds({ mode: 'test', duration: '0' }), null)
@@ -40,7 +57,7 @@ async function main() {
   assert.equal(editor.load().data.presets.length, 2)
   editor.edit(saved.id); editor.change('name', '我的考前练习')
   assert.equal(editor.save(false).value.id, saved.id, '重命名自己的预设正常保存')
-  editor.edit(saved.id); editor.change('mode', 'practice'); editor.change('count', 20); editor.change('countInput', '20'); editor.change('duration', 0)
+  editor.edit(saved.id); editor.change('mode', 'practice'); editor.change('count', 'ALL'); editor.change('duration', 0)
   assert.match(editor.save(false).data.error, /该配置已存在/, '编辑时不能改成另一已有配置')
   assert.equal(editor.load().data.presets.find(p => p.id === saved.id).mode, 'test', '冲突不覆盖原配置')
   editor.cancel()
@@ -49,7 +66,7 @@ async function main() {
   assert.match(editor.remove(saved.id).data.error, /先将其他/)
   editor.setDefault('daily'); editor.remove(saved.id)
   assert.equal(editor.load().data.presets.length, 1)
-  editor.edit('daily'); editor.change('countInput', '1.5')
+  editor.edit('daily'); editor.change('count', 20); editor.change('countInput', '1.5')
   assert.match(editor.save(false).data.error, /整数/)
   editor.cancel()
   const original = normalizePreferences({ autoOpenAnalysis: false, autoNextWhenCorrect: true, fontSize: 'large', practicePresets: [{ id: 'custom', name: '背题', mode: 'view', count: 'ALL', duration: 0 }], defaultPracticePresetId: 'custom' })
@@ -62,12 +79,20 @@ async function main() {
   const bank = new BankDetailViewModel({ storage: store })
   bank.repository = { ...bank.repository, getSubjectSummaries: () => [], getSubjectDetail: () => null, previewRemotePracticeScope: async () => ({ availableCount: 8, selectedCount: 8 }) }
   bank.buildViewData = () => ({})
-  bank.sheetTarget = { type: 'bank', bankId: 'bank', subjectId: 's', title: '章节', questionCount: 8 }
+  bank.sheetTarget = { type: 'bank', bankId: 'bank', subjectId: 's', title: '章节', questionCount: 35 }
+  bank.repository.previewRemotePracticeScope = async (_, scope) => ({ availableCount: 35, selectedCount: Math.min(scope.count, 35) })
   let data = bank.buildConfigOpenResult().data
   assert.equal(data.sheetPresetName, '日常练习'); assert.equal(data.sheetCount, 'ALL')
-  bank.setSheetCount('ALL'); assert.equal(bank.buildSheetData().sheetPresetName, '自定义')
-  bank.selectSheetPreset(0); assert.equal(bank.sheet.count, 20)
-  bank.closeConfig(); assert.equal(defaultPreset(preferences.getPreferences(store)).count, 20)
+  assert.deepEqual(data.countOptions.map(option => option.value), [5, 10, 20, 'ALL'])
+  const launchQuery = async () => new URL((await bank.confirmConfig()).command.payload.url, 'https://example.test').searchParams
+  const all = await launchQuery()
+  assert.equal(all.get('count'), '35'); assert.equal(all.get('countAll'), '1')
+  bank.setSheetCount(20); assert.equal(bank.buildSheetData().sheetPresetName, '自定义')
+  const limited = await launchQuery()
+  assert.equal(limited.get('count'), '20'); assert.equal(limited.has('countAll'), false)
+  bank.selectSheetPreset(0); assert.equal(bank.sheet.count, 'ALL')
+  bank.closeConfig(); assert.equal(defaultPreset(preferences.getPreferences(store)).count, 'ALL')
+  bank.repository.previewRemotePracticeScope = async () => ({ availableCount: 8, selectedCount: 8 })
   bank.mockSelection = true; bank.sheetTarget = { type: 'bank', bankId: 'bank', title: '章节', questionCount: 8 }
   assert.equal(bank.buildConfigOpenResult().data.sheetPresets.length, 0)
   assert.equal(bank.sheet.count, 'ALL')
@@ -91,11 +116,11 @@ async function main() {
       assert.equal(configured.route.mode, order === 'random' ? 'practice' : 'order')
     }
   }
-  assert.equal(configEditor.load().data.presets.length, 4, '反馈和顺序不同可以保存为独立预设')
+  assert.equal(configEditor.load().data.presets.length, 5, '反馈和顺序不同可以保存为独立预设')
   const mock = await preparePracticeRoute(configStore, bank.repository, { questionBankId: 'bank', selectionKind: 'NORMAL' }, { mode: 'test', duration: '45' })
   assert.equal(mock.route.feedback, 'AFTER_FINISH', '模拟考固定交卷后反馈')
   assert.equal(routeForPreset({ mode: 'view', feedback: 'AFTER_FINISH', order: 'random', count: 20, duration: 0 }).feedback, 'IMMEDIATE')
-  configEditor.edit(); configEditor.change('name', '草稿'); configEditor.change('feedback', 'AFTER_FINISH'); configEditor.change('order', 'random'); configEditor.change('countInput', '21')
+  configEditor.edit(); configEditor.change('name', '草稿'); configEditor.change('feedback', 'AFTER_FINISH'); configEditor.change('order', 'random'); configEditor.change('count', 20); configEditor.change('countInput', '21')
   configStore.full = true
   assert.match(configEditor.save(false).data.error, /存储/)
   assert.equal(configEditor.draft.feedback, 'AFTER_FINISH'); assert.equal(configEditor.draft.order, 'random')
@@ -114,7 +139,7 @@ async function main() {
   assert.equal(defaultPreset(preferences.getPreferences(configStore)).count, 20, '临时配置不修改默认预设')
   configBank.setSheetMode('test')
   assert.equal(configBank.setSheetFeedback('IMMEDIATE'), null); assert.equal(configBank.setSheetOrder('order'), null)
-  const redo = new PracticeViewModel({ storage: store }); redo.routeOptions = { bankId: 'bank' }
+  const redo = new PracticeViewModel({ storage: configStore }); redo.routeOptions = { bankId: 'bank' }
   const redoUrl = new URL('https://qanda.invalid' + redo.createRedoWrongCommand(Array.from({ length: 30 }, (_, i) => 'q' + i)).command.url)
   assert.deepEqual(redoUrl.searchParams.get('ids').split(','), Array.from({ length: 30 }, (_, i) => 'q' + i), '重练错题保留结果页列出的全部题目')
   assert.equal(redoUrl.searchParams.get('count'), '20', '默认预设仍用于生成练习设置，但不截断已明确选择的题目')

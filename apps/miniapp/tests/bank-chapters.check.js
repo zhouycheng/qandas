@@ -52,7 +52,7 @@ async function main() {
   assert.equal(all.data.sheetAllBanksSelected, true)
   await model.confirmConfig()
   assert.deepEqual(selectedScope.questionBankIds, ['a', 'b'])
-  assert.equal(selectedScope.count, 20)
+  assert.equal(selectedScope.count, 1000)
   assert.equal(model.setSheetOnlyWrong(true).data.sheetWrongCount, 1)
   await model.confirmConfig()
   assert.equal(selectedScope.selectionKind, 'WRONG')

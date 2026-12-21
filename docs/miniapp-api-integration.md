@@ -116,6 +116,7 @@
 
 | 方法与路径 | operationId | 访问凭据 |
 | --- | --- | --- |
+| `DELETE /api/v1/me/favorites` | `Discovery_clearFavorites_DELETE` | 用户会话、幂等键 |
 | `GET /api/v1/me/favorites` | `Discovery_favorites_GET` | 用户会话 |
 | `DELETE /api/v1/me/favorites/{id}` | `Discovery_unfavorite_DELETE` | 用户会话 |
 | `PUT /api/v1/me/favorites/{id}` | `Discovery_favorite_PUT` | 用户会话 |
@@ -162,6 +163,7 @@
 | `GET /api/v1/me/statistics` | `Learning_summary_GET` | 用户会话 |
 | `GET /api/v1/me/statistics/days` | `Learning_days_GET` | 用户会话 |
 | `GET /api/v1/me/wrong-questions` | `Learning_wrong_GET` | 用户会话 |
+| `DELETE /api/v1/me/wrong-questions` | `Learning_clearWrongBook_DELETE` | 用户会话 |
 
 ### monitoring
 

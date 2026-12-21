@@ -10,27 +10,49 @@ const sorts = [
   { key: 'recent', text: '最近练习', hint: '按最后一次练习时间排列' }
 ]
 
+const favoriteFilters = [
+  { key: 'all', text: '全部' }, { key: 'pending', text: '待练习' }, { key: 'practiced', text: '已练习' }
+]
+const favoriteSorts = [
+  { key: 'recent', text: '最近收藏', hint: '新收藏的题目排在前面' },
+  { key: 'old', text: '最早收藏', hint: '从最早收藏的题目开始看' }
+]
+
 function groupSubjects(facets) {
   const subjects = new Map()
   for (const facet of facets) {
     if (!facet.subjectId || !facet.questionBankId) continue
     const subject = subjects.get(facet.subjectId) || {
-      id: facet.subjectId, name: facet.subjectName || '未命名科目', banks: [], count: 0
+      id: facet.subjectId, name: facet.subjectName || '未命名科目', banks: [], count: 0, practicedCount: 0
     }
     subject.count += facet.count
-    subject.banks.push({ id: facet.questionBankId, name: facet.questionBankName || '未命名题库', count: facet.count })
+    subject.practicedCount += facet.practicedCount || 0
+    subject.banks.push({ id: facet.questionBankId, name: facet.questionBankName || '未命名题库', count: facet.count,
+      practicedCount: facet.practicedCount, availablePracticedCount: facet.availablePracticedCount,
+      availableCount: facet.availableCount, availableRepeatCount: facet.availableRepeatCount, availableRecentCount: facet.availableRecentCount })
     subjects.set(subject.id, subject)
   }
   return Array.from(subjects.values())
 }
 
-// 集合摘要只按客观、主观分组。分页未读完时不能把首屏题库当作全部范围。
+// 摘要覆盖所有分页。保留下架题库的历史统计，重练只用当前筛选下可练习的题库。
 function practiceSubjects(subjects, options, items, complete) {
+  function available(bank) {
+    if (options.chip === 'repeat') return bank.availableRepeatCount
+    if (options.chip === 'recent') return bank.availableRecentCount
+    if (bank.availablePracticedCount != null) {
+      if (options.chip === 'practiced') return bank.availablePracticedCount
+      if (options.chip === 'pending') return bank.availableCount - bank.availablePracticedCount
+    }
+    return bank.availableCount
+  }
   const visible = complete ? new Set(items.filter(item => item.available).map(item => item.bankId)) : null
   return subjects.filter(subject => !options.subjectId || subject.id === options.subjectId).map(subject => {
-    const banks = subject.banks.filter(bank => (!options.questionBankId || bank.id === options.questionBankId) &&
+    const banks = subject.banks.filter(bank => available(bank) !== 0 && (!options.questionBankId || bank.id === options.questionBankId) &&
       (!visible || visible.has(bank.id)))
-    return { id: subject.id, name: subject.name, bankIds: banks.map(bank => bank.id) }
+    const result = { id: subject.id, name: subject.name, bankIds: banks.map(bank => bank.id) }
+    if (options.kind === 'FAVORITE') result.availableCount = banks.reduce((n, bank) => n + (available(bank) || 0), 0)
+    return result
   }).filter(subject => subject.bankIds.length)
 }
 
@@ -56,6 +78,7 @@ function emptyState(subjective, filtered, summary) {
 }
 
 function wrongBookView(state, data, summary, options, selected) {
+  const favorite = options.kind === 'FAVORITE'
   const subjective = options.chip === 'subjective'
   const subjects = groupSubjects(subjective ? summary.subjectiveFacets || [] : summary.facets || [])
   const subject = subjects.find(s => s.id === options.subjectId)
@@ -64,28 +87,53 @@ function wrongBookView(state, data, summary, options, selected) {
   const eligible = practiceSubjects(subjects, options, items, items.length > 0 && !data.hasMore && !data.loadMoreError)
   const chosen = items.filter(item => item.selected)
   const selectionSubject = chosen.length && subjects.find(s => s.id === chosen[0].subjectId)
-  const canPractice = items.some(item => item.available) || data.hasMore
-  const filtered = !!options.subjectId || options.chip === 'repeat' || options.chip === 'recent'
+  const canPractice = eligible.length > 0 && (items.some(item => item.available) || data.hasMore)
+  const filtered = !!options.subjectId || (options.chip !== 'all' && !subjective)
+  const common = {
+    readingSize: state.readingSize || 'normal', items, subjective, subjects, eligible, filtered, canPractice,
+    bankFilter: options.questionBankId || '',
+    scopeText: bank ? bank.name : subject ? subject.name : options.subjectId ? '已选范围' : '全部科目',
+    pickHint: selectionSubject ? selectionSubject.name + '，可跨题库选择' : '点选同一科目的题目',
+    picking: state.picking && !!items.length, pickedCount: chosen.length, pickedSubject: chosen[0] && chosen[0].subjectId || ''
+  }
+  if (favorite) {
+    const scope = options.questionBankId ? bank : subject
+    const total = scope ? scope.count : options.subjectId ? 0 : summary.total
+    const practiced = (scope ? scope.practicedCount : options.subjectId ? 0 : summary.practicedCount) || 0
+    const counts = { all: total, practiced, pending: Math.max(0, total - practiced) }
+    const chip = favoriteFilters.find(item => item.key === options.chip)
+    return {
+      ...common, sorts: favoriteSorts, sort: options.sort,
+      sortText: favoriteSorts.find(item => item.key === options.sort).text,
+      chips: favoriteFilters.map(item => ({ ...item, count: counts[item.key] })),
+      scopePath: [subject && subject.name, bank && bank.name, chip.key !== 'all' && chip.text].filter(Boolean).join(' / '),
+      items: items.map((item, index) => {
+        const practiced = data.items[index].practiced
+        const document = item.contentFormat === 'DOCUMENT'
+        return { ...item, practiced, actionText: document ? '阅读' : '练这题',
+          statusText: document ? (practiced ? '已读' : '未读') : practiced ? '已练习' : '待练习' }
+      }),
+      empty: filtered ? emptyState(false, true, summary) : {
+        title: '还没有收藏', note: '答题时点亮星标，就能在这里找到它。', action: '去题库练习', target: 'catalog'
+      },
+      footerText: !canPractice ? '暂无可练习的收藏' : state.picking ? '练习所选' :
+        eligible.length > 1 ? '选择科目练习' : '开始收藏练习'
+    }
+  }
   const sort = sorts.find(item => item.key === options.sort) || sorts[0]
   const filter = filters.find(item => item.key === options.chip) || filters[0]
   const judged = (summary.rightCount || 0) + (summary.wrongCount || 0)
   return {
-    readingSize: state.readingSize || 'normal',
-    items, subjective, subjects, eligible, filters, sorts, filtered, sortText: sort.text, sort: sort.key,
-    pickHint: selectionSubject ? selectionSubject.name + '，可跨题库选择' : '点选同一科目的题目',
-    canPractice,
-    filterText: filter.text, bankFilter: options.questionBankId || '',
-    scopeText: bank ? bank.name : subject ? subject.name : options.subjectId ? '已选范围' : '全部科目',
+    ...common, filters, sorts, sortText: sort.text, sort: sort.key, filterText: filter.text,
     scopePath: [subject && subject.name, bank && bank.name, !subjective && filter.key !== 'all' && filter.text].filter(Boolean).join(' / '),
     objectiveCount: summary.total || 0, subjectiveCount: summary.subjectiveCount || 0,
     repeatCount: summary.repeatCount || 0, recentCount: summary.recentCount || 0,
     accuracy: judged ? Math.round((summary.rightCount || 0) * 100 / judged) + '%' : '—',
     attempts: judged, correct: summary.rightCount || 0,
-    picking: state.picking && !!items.length, pickedCount: chosen.length, pickedSubject: chosen[0] && chosen[0].subjectId || '',
     empty: emptyState(subjective, filtered, summary),
     footerText: !canPractice ? '暂无可练习的题目' : state.picking ? '重练所选' :
       eligible.length > 1 ? '选择科目重练' : subjective ? '开始复习' : '开始重练'
   }
 }
 
-module.exports = { wrongBookView, filters, sorts }
+module.exports = { wrongBookView, filters, sorts, favoriteFilters, favoriteSorts }

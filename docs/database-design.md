@@ -589,6 +589,7 @@
 | `confirmed` | `boolean` | 否 | `false` |
 | `confirmed_at` | `timestamp with time zone` | 是 | — |
 | `marked` | `boolean` | 否 | `false` |
+| `wrong_book_cleared` | `boolean` | 否 | `false` |
 | `outcome` | `character varying(12)` | 是 | — |
 | `self_assessment` | `character varying(12)` | 是 | — |
 

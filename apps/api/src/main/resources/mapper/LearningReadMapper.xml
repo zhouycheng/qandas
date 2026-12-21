@@ -74,14 +74,18 @@
   <select id="collectionCount" resultType="long"><include refid="collection"/> SELECT count(*) FROM collection <include refid="filters"/></select>
   <select id="collectionSummary" resultType="qanda.backend.learning.CollectionSummaryRow">
     <include refid="collection"/>, summary_rows AS (
-      SELECT false subjective,subject_id,subject_name,question_bank_id,question_bank_name,wrong_count,right_count,last_practiced_at,practiced FROM collection
+      SELECT false subjective,subject_id,subject_name,question_bank_id,question_bank_name,wrong_count,right_count,last_practiced_at,practiced,available FROM collection
       <if test="f.kind == 'WRONG'">
         UNION ALL
-        SELECT true,s.id,s.name,b.id,b.name,0,0,latest.submitted_at,true
+        SELECT true,s.id,s.name,b.id,b.name,0,0,latest.submitted_at,true,(<include refid="visible"/>)
         FROM self_facts latest JOIN question q ON q.id=latest.question_id JOIN question_bank b ON b.id=q.bank_id JOIN subject s ON s.id=b.subject_id
         WHERE latest.rn=1 AND latest.self_assessment='WRONG'
       </if>
     ) SELECT subjective,grouping(subject_id)=1 aggregate,subject_id,subject_name,question_bank_id,question_bank_name,
+      count(*) FILTER(WHERE available) available_count,
+      count(*) FILTER(WHERE available AND practiced) available_practiced_count,
+      count(*) FILTER(WHERE available AND wrong_count &gt;= 2) available_repeat_count,
+      count(*) FILTER(WHERE available AND last_practiced_at &gt;= #{f.since}) available_recent_count,
       count(*) total,count(*) FILTER(WHERE wrong_count &gt;= 2) repeat_count,
       count(*) FILTER(WHERE last_practiced_at &gt;= #{f.since}) recent_count,count(*) FILTER(WHERE practiced) practiced_count,
       coalesce(sum(right_count),0) right_count,coalesce(sum(wrong_count),0) wrong_count FROM summary_rows

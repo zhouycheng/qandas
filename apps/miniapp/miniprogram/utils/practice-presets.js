@@ -4,7 +4,7 @@ const MODES = [
   { value: 'view', label: '背题', description: '直接查看题目、答案和解析' }
 ]
 const DURATIONS = [0, 10, 20, 35].map(value => ({ value, label: value ? value + ' 分钟' : '不限时' }))
-const INITIAL_PRESET = { id: 'daily', name: '日常练习', mode: 'practice', feedback: 'IMMEDIATE', order: 'order', count: 20, duration: 0 }
+const INITIAL_PRESET = { id: 'daily', name: '日常练习', mode: 'practice', feedback: 'IMMEDIATE', order: 'order', count: 'ALL', duration: 0 }
 function feedbackForMode(config) {
   return config.mode === 'test' ? 'AFTER_FINISH' : config.mode === 'view' ? 'IMMEDIATE' : config.feedback === 'AFTER_FINISH' ? 'AFTER_FINISH' : 'IMMEDIATE'
 }
@@ -30,7 +30,7 @@ function describePreset(preset) {
   return MODES.find(m => m.value === preset.mode).label + (preset.mode === 'practice' ? ' · ' + feedbackLabel(preset) + ' · ' + orderLabel(preset) : '') + ' · ' + (preset.count === 'ALL' ? '全部' : preset.count + ' 题') + ' · ' + (preset.duration ? preset.duration + ' 分钟' : '不限时')
 }
 function routeForPreset(preset) {
-  const count = validCount(preset.count) ? preset.count : 20
+  const count = validCount(preset.count) ? preset.count : INITIAL_PRESET.count
   return { mode: preset.mode === 'practice' ? orderForMode(preset) === 'random' ? 'practice' : 'order' : preset.mode,
     feedback: feedbackForMode(preset), count: count === 'ALL' ? 1000 : count, ...(count === 'ALL' ? { countAll: '1' } : {}), duration: String(preset.mode === 'view' ? 0 : preset.duration || 0) }
 }

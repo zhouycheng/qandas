@@ -16,6 +16,18 @@
   border-bottom: 1rpx solid var(--line);
   background: var(--card);
 }
+.notebook-head .clear-book {
+  flex: none;
+  width: auto;
+  min-width: 48px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 8px;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 14px;
+  font-weight: 400;
+}
 .book-tabs, .book-filters, .book-summary, .book-warning, .pick-bar {
   display: flex;
   align-items: center;

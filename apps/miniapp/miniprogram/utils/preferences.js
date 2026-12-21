@@ -118,6 +118,20 @@ function normalizePreferences(rawPreferences) {
   return next
 }
 
+// 旧版缓存与服务端升级规则一致。已有等价预设时复用，避免产生重复配置。
+function upgradeDefaultCount(raw) {
+  const preferences = normalizePreferences(raw)
+  const presets = preferences.practicePresets
+  const current = presets.find(p => p.id === preferences.defaultPracticePresetId)
+  if (current.count !== 'ALL') {
+    const equivalent = presets.find(p => p.count === 'ALL' && p.mode === current.mode &&
+      p.feedback === current.feedback && p.order === current.order && p.duration === current.duration)
+    if (equivalent) preferences.defaultPracticePresetId = equivalent.id
+    else current.count = 'ALL'
+  }
+  return preferences
+}
+
 function normalizePracticeOptions(raw, preferences) {
   const defaults = normalizePreferences(preferences)
   const options = {}
@@ -208,6 +222,7 @@ module.exports = {
   cloneDefaultPreferences,
   describeChoiceLabel,
   normalizePreferences,
+  upgradeDefaultCount,
   normalizePracticeOptions,
   setPreferenceChoice,
   setPreferenceSwitch

@@ -101,9 +101,11 @@ class ReleaseUpgradeTest : PostgresFixture() {
         for(id in listOf(bank.bank,sibling)) assertTrue(jdbc.queryForObject("SELECT bank_matches_category(?,NULL,NULL,3)",Boolean::class.java,id)!!)
         assertEquals(preserved,jdbc.queryForObject("SELECT portable_id FROM question WHERE id=?",UUID::class.java,group))
         assertEquals(
-            listOf("001-legacy-baseline","002-compatibility-observation","003-bank-deletion","004-subject-category","005-markdown-document"),
+            listOf("001-legacy-baseline","002-compatibility-observation","003-bank-deletion","004-subject-category","005-markdown-document",
+                "006-wrong-book-clear","007-default-preset-all"),
             jdbc.queryForList("SELECT id FROM schema_migration ORDER BY id",String::class.java)
         )
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM practice_item WHERE wrong_book_cleared IS NOT FALSE",Int::class.java))
         assertEquals(0,jdbc.queryForObject("SELECT document_count FROM practice_result WHERE session_id=?",Int::class.java,id(finished)))
         assertEquals("复习题库",jdbc.queryForObject("SELECT bank_name FROM practice_session WHERE id=?",String::class.java,id(finished)))
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM practice_item WHERE session_id=? AND issued_version IS NULL",Int::class.java,id(open)))

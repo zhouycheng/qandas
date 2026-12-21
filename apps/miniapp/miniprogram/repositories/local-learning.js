@@ -1,16 +1,32 @@
-function snapshots(storage, includeImmediate) {
+function accountSnapshots(storage) {
   if (!storage) return []
   const auth = storage.get('qandaAuth') || {}, user = auth.userId
   if (!user) return []
   const entries = storage.get(`qandaPracticeRecords:${user}`) || {}
   const ids = new Set(Object.keys(entries).concat(storage.get(`qandaSync:v1:${user}:index`) || []))
   const runtime = require('./online-practice.js').current()
-  return Array.from(ids).map(id => runtime && runtime.userId === user ? runtime.get(id) : require('./answer-vault.js').restore(storage.get(`qandaOnline:${user}:${id}`))).map(snapshot => {
-    if (!snapshot || snapshot.localResult) return snapshot
+  return Array.from(ids).map(id => runtime && runtime.userId === user ? runtime.get(id) : require('./answer-vault.js').restore(storage.get(`qandaOnline:${user}:${id}`))).filter(Boolean)
+}
+function snapshots(storage, includeImmediate) {
+  return accountSnapshots(storage).map(snapshot => {
+    if (snapshot.localResult) return snapshot
     if (!includeImmediate || !(snapshot.immediateFacts || []).length) return null
     const items = snapshot.immediateFacts.map(fact => ({ ...snapshot.items.find(item => item.itemId === fact.itemId), ...fact }))
     return { ...snapshot, immediateOnly: true, localResult: { items, submittedAt: snapshot.immediateFacts.reduce((latest, item) => item.confirmedAt > latest ? item.confirmedAt : latest, '') } }
   }).filter(s => s && s.localResult).sort((a, b) => Date.parse(a.localResult.submittedAt) - Date.parse(b.localResult.submittedAt))
+}
+// 历史回看可能只有 result。自评独立于交卷上传，不能只检查合并后的错题列表。
+function hasPendingReview(storage, overview) {
+  const sessions = new Set(overview.includedSessionIds || [])
+  const included = new Set(overview.includedItemIds || [])
+  return accountSnapshots(storage).some(snapshot => {
+    const ratings = Object.values(snapshot.assessmentCommands || {})
+    if (ratings.some(command => command.value === 'WRONG' || command.nextValue === 'WRONG' ||
+      command.body && command.body.assessment === 'WRONG')) return true
+    if (sessions.has(snapshot.id)) return false
+    const items = snapshot.localResult ? snapshot.localResult.items : snapshot.immediateFacts || []
+    return items.some(item => !included.has(item.itemId) && (item.outcome === 'WRONG' || item.selfAssessment === 'WRONG'))
+  })
 }
 function pending(snapshots, overview) {
   const included = new Set(overview && overview.includedSessionIds || [])
@@ -67,7 +83,7 @@ function overview(base, records) {
 function wrong(base, records) {
   return collectionRows(base, records, true).filter(q => q.wrongCount > 0)
 }
-module.exports = { snapshots, pending, overview, facts, wrong }
+module.exports = { snapshots, hasPendingReview, pending, overview, facts, wrong }
 
 const day = stamp => new Date(Date.parse(stamp) + 8 * 3600000).toISOString().slice(0, 10)
 function statistics(base, records) {

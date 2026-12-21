@@ -18,7 +18,7 @@ import java.util.UUID
 
 data class ExamCountdown(val id: String,val examName: String,val examDate: LocalDate)
 data class PracticePreset(val id: String="daily",val name: String="日常练习",val mode: String="practice",
-    val feedback: String="IMMEDIATE",val order: String="order",val count: JsonNode=IntNode.valueOf(20),val duration: Int=0)
+    val feedback: String="IMMEDIATE",val order: String="order",val count: JsonNode=TextNode.valueOf("ALL"),val duration: Int=0)
 data class LearningPreferences(val autoOpenAnalysis: Boolean=true,val autoNextWhenCorrect: Boolean=false,
     val optionOutline: Boolean=false,val vibrateOnAnswer: Boolean=false,val fontSize: String="normal",
     val moduleOrder: List<String> = listOf("info","stem","response","tools"),val layoutMode: String="flow",

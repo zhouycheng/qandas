@@ -10,6 +10,7 @@ class StatsRow { var distinctCount: Long=0;var selfRatedCount: Long=0;var selfCo
 class DailyRow { var objectiveAnsweredCount: Long=0; var day: LocalDate=LocalDate.now();var practiceCount: Long=0;var answeredCount: Long=0;var correctCount: Long=0;var durationSeconds: Long=0 }
 class PendingSessionRow { var id: UUID?=null;var submittedAt: java.time.Instant?=null }
 @Mapper interface LearningMapper {
+    fun clearWrongBook(@Param("userId") userId: UUID)
     fun includedSessions(@Param("f") f: StatsFilter,@Param("ids") ids: List<UUID>): List<UUID>
     fun knownQuestions(@Param("f") f: StatsFilter,@Param("ids") ids: List<UUID>): List<UUID>
     fun pendingSessions(@Param("userId") userId: UUID,@Param("ids") ids: List<UUID>): List<PendingSessionRow>

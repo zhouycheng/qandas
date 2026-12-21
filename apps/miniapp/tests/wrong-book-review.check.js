@@ -46,7 +46,7 @@ async function main() {
   assert.equal(calls.length, 0, '跨科目先选科目')
   const batch = await vm.createPracticeCommand({ subjectId: 'a' })
   assert.deepEqual(calls[0].questionBankIds, ['a1', 'a2'], '整科练习覆盖未加载的题库')
-  assert.equal(calls[0].count, 20)
+  assert.equal(calls[0].count, 1000)
   assert.equal(calls[0].questionIds, undefined)
   const route = Object.fromEntries(batch.command.url.split('?')[1].split('&').map(pair => pair.split('=')))
   assert.equal(route.bankIds, 'a1%2Ca2')

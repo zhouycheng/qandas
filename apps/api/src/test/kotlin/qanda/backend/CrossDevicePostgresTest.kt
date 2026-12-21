@@ -39,6 +39,42 @@ class CrossDevicePostgresTest : PostgresFixture() {
         for(table in listOf("user_settings","user_exam_countdown","user_practice_preset")) assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM $table WHERE user_id=?",Int::class.java,owner.id))
     }
 
+    @Test fun `all questions migration covers custom defaults and reuses equivalent presets without duplicates`() {
+        val owner=student(); val duplicate=student(); val unchanged=student()
+        for (user in listOf(owner,duplicate,unchanged)) {
+            val p=call("GET","/me/preferences",token=user.token)["preferences"].deepCopy<ObjectNode>()
+            assertEquals("ALL",p["practicePresets"][0]["count"].asText())
+            if (user!=unchanged) {
+                val custom=(p["practicePresets"][0] as ObjectNode).deepCopy().put("id","custom").put("name","自选")
+                    .put("count",if (user==owner) 7 else 20)
+                if (user==owner) custom.put("duration",15)
+                p.withArray("practicePresets").add(custom)
+                p.put("defaultPracticePresetId","custom")
+            }
+            call("PUT","/me/preferences",mapOf("expectedVersion" to 1,"preferences" to p),user.token)
+        }
+        val migration=org.springframework.core.io.ClassPathResource("db/default-preset-all.sql").getContentAsString(Charsets.UTF_8)
+        jdbc.execute(migration)
+        jdbc.execute(migration)
+        assertEquals(2,call("GET","/me/preferences",token=unchanged.token)["version"].asInt())
+        for (user in listOf(owner,duplicate)) {
+            val result=call("GET","/me/preferences",token=user.token)
+            assertEquals(3,result["version"].asInt())
+            val p=result["preferences"].deepCopy<ObjectNode>()
+            assertEquals(2,p["practicePresets"].size())
+            assertEquals(if (user==owner) "custom" else "daily",p["defaultPracticePresetId"].asText())
+            val custom=p["practicePresets"][1] as ObjectNode
+            assertEquals(if (user==owner) "ALL" else "20",custom["count"].asText())
+            assertEquals(if (user==owner) 15 else 0,custom["duration"].asInt())
+            assertEquals("ALL",p["practicePresets"][0]["count"].asText())
+            call("PUT","/me/preferences",mapOf("expectedVersion" to 2,"preferences" to p),user.token,409)
+            if (user==owner) custom.put("count",20)
+            val saved=call("PUT","/me/preferences",mapOf("expectedVersion" to 3,"preferences" to p),user.token)
+            assertEquals(p,saved["preferences"])
+            assertEquals(saved,call("GET","/me/preferences",token=user.token))
+        }
+    }
+
     private class SocketMessages: java.net.http.WebSocket.Listener {
         val received=java.util.concurrent.LinkedBlockingQueue<String>()
         val closed=java.util.concurrent.LinkedBlockingQueue<Int>()

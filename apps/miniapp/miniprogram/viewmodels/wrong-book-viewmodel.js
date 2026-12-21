@@ -1,4 +1,4 @@
-const { wrongBookView, filters, sorts } = require('../models/wrong-book-presentation.js');
+const { wrongBookView, filters, sorts, favoriteFilters, favoriteSorts } = require('../models/wrong-book-presentation.js');
 const { documentExcerpt } = require('../models/markdown-document.js');
 const { preparePracticeRoute, routeQuery } = require('../repositories/practice-launch.js');
 const practiceRepository = require('../repositories/practice-repository.js');
@@ -8,24 +8,9 @@ const TYPE_FAVORITE = 'favorite';
 const PAGE_SIZE = 5;
 const CHIPS = {
     wrong: [...filters, { key: 'subjective', text: '主观复习' }],
-    favorite: [
-        { key: 'all', text: '全部' },
-        { key: 'pending', text: '待练习' },
-        { key: 'practiced', text: '已练习' }
-    ]
+    favorite: favoriteFilters
 };
-const SORT_OPTIONS = {
-    wrong: sorts,
-    favorite: [
-        { key: 'recent', text: '最近保存' },
-        { key: 'old', text: '最早收藏' }
-    ]
-};
-const DIST_TONES = ['tone-0', 'tone-1', 'tone-2', 'tone-3'];
-const EMPTY_TEXT = {
-    wrong: '错题本是空的，练习中答错的题会自动进来',
-    favorite: '还没有收藏，答题时点「收藏」即可加入'
-};
+const SORT_OPTIONS = { wrong: sorts, favorite: favoriteSorts };
 function createNullStorage() {
     return {
         get() {
@@ -51,17 +36,9 @@ function getInitialWrongBookViewData() {
         // 页面身份：wrong = 错题本，favorite = 收藏本
         type: TYPE_WRONG,
         title: '错题本',
-        statTitle: '错题统计',
-        statHint: '',
-        stats: [],
-        // 科目分布（分段条 + 图例）
-        dist: [],
-        hasDist: false,
-        // 筛选
         subjectFilters: [{ id: 'all', name: '全部科目' }],
         subjectFilter: 'all',
         subjectFilterText: '全部科目',
-        subjectMenuOpen: false,
         sortText: '错次优先',
         // 状态筛选 chips
         chips: [],
@@ -78,11 +55,8 @@ function getInitialWrongBookViewData() {
         totalCount: 0,
         pageCount: 1,
         page: 1,
-        manage: false,
         // 底部
         footerText: '开始练习',
-        footerHint: '',
-        emptyText: EMPTY_TEXT.wrong
     };
 }
 class WrongBookViewModel {
@@ -99,8 +73,6 @@ class WrongBookViewModel {
             sort: 'urgent',
             activeChip: 'all',
             page: 1,
-            manage: false,
-            subjectMenuOpen: false
         };
     }
     readPreferences() {
@@ -173,7 +145,7 @@ class WrongBookViewModel {
             blankInputs: item.type === 'FILL_BLANK' ? [] : null, typeText: types[item.type],
             contentFormat: item.type === 'MARKDOWN' ? 'DOCUMENT' : item.contentFormat || 'PLAIN_TEXT',
             wrongCount: item.wrongCount || 0, practiced: !!item.practiced,
-            dateText: formatMonthDay(Date.parse(item.lastPracticedAt || item.createdAt), item.lastPracticedAt ? '最近练习' : '收录于')
+            dateText: formatMonthDay(Date.parse(item.lastPracticedAt || item.createdAt), wrong ? (item.lastPracticedAt ? '最近练习' : '收录于') : '收藏于')
         }));
         const data = {
             type: this.state.type, title: wrong ? '错题本' : '收藏本',
@@ -181,40 +153,12 @@ class WrongBookViewModel {
             activeChip: this.state.activeChip, items, filteredCount: page.total,
             totalCount: options.chip === 'subjective' ? summary.subjectiveCount || 0 : summary.total,
             pageCount: Math.max(1, Math.ceil(page.total / PAGE_SIZE)), page: this.state.page,
-            manage: !wrong && this.state.manage,
             collectionLoading: !items.length && (first.status === 'loading' || first.status === 'idle' && !this.requested),
             collectionError: first.error || summaryState.error || '',
             loadingMore: !!this.loadingMore, loadMoreError: this.state.page > 1 ? resource.error || '' : '',
             hasMore: items.length < page.total
         };
-        if (wrong) return Object.assign(data, wrongBookView(this.state, data, summary, options, this.selected));
-        const distribution = new Map();
-        for (const facet of facets) {
-            const count = (distribution.get(facet.subjectId) || {}).count || 0;
-            distribution.set(facet.subjectId, { subjectName: facet.subjectName, count: count + facet.count });
-        }
-        const counts = { all: summary.total, practiced: summary.practicedCount, pending: summary.pendingCount };
-        return Object.assign(data, {
-            statTitle: '收藏统计',
-            statHint: `已完成 ${summary.total ? Math.round((summary.practicedCount || 0) / summary.total * 100) : 0}%`,
-            stats: [
-                { key: 'total', label: '收藏题', value: String(summary.total), unit: '道' },
-                { key: 'practiced', label: '已练习', value: String(summary.practicedCount || 0), unit: '道' },
-                { key: 'pending', label: '待练习', value: String(summary.pendingCount || 0), unit: '道' }
-            ],
-            dist: Array.from(distribution.values()).map((item, i) => ({ name: item.subjectName, count: item.count,
-                percent: summary.total ? Math.round(item.count / summary.total * 100) : 0, tone: DIST_TONES[i % DIST_TONES.length] })),
-            hasDist: facets.length > 0,
-            subjectFilterText: this.getSubjectFilterText(subjects), subjectMenuOpen: this.state.subjectMenuOpen, sortText: this.getSortText(),
-            chips: CHIPS.favorite.map(chip => ({ key: chip.key, text: `${chip.text} ${counts[chip.key] || 0}` })),
-            items: items.map(item => ({
-                ...item, title: `${item.subjectName} · ${item.bankName}`,
-                badgeText: item.contentFormat === 'DOCUMENT' ? (item.practiced ? '已读' : '未读') : item.practiced ? '已练习' : '待练习',
-                badgeTone: item.practiced ? 'done' : 'todo'
-            })),
-            footerText: `开始收藏练习 · ${page.total} 道`,
-            footerHint: '做错的题会自动进入错题本', emptyText: this.getEmptyText(false, summary.total)
-        });
+        return Object.assign(data, wrongBookView(this.state, data, summary, options, this.selected));
     }
     static getInitialData() {
         return getInitialWrongBookViewData();
@@ -228,8 +172,6 @@ class WrongBookViewModel {
         this.state.subjectFilter = 'all';
         this.state.activeChip = 'all';
         this.state.page = 1;
-        this.state.manage = false;
-        this.state.subjectMenuOpen = false;
         this.state.sort = this.state.type === TYPE_WRONG ? 'urgent' : 'recent';
         return this.resetRange({ bankFilter: '' });
     }
@@ -240,21 +182,6 @@ class WrongBookViewModel {
     }
     buildViewData() {
         return this.buildRemoteView();
-    }
-    getSubjectFilterText(options) {
-        const matched = options.find((option) => option.id === this.state.subjectFilter);
-        return matched ? matched.name : '全部科目';
-    }
-    getSortText() {
-        const list = SORT_OPTIONS[this.state.type] || SORT_OPTIONS.wrong;
-        const matched = list.find((option) => option.key === this.state.sort);
-        return matched ? matched.text : list[0].text;
-    }
-    getEmptyText(isWrong, total) {
-        if (!total) {
-            return isWrong ? EMPTY_TEXT.wrong : EMPTY_TEXT.favorite;
-        }
-        return '当前筛选下没有题目，换个条件试试';
     }
     // ---------- 交互 ----------
     setChip(key) {
@@ -275,11 +202,8 @@ class WrongBookViewModel {
         const next = list[(index + 1) % list.length];
         return this.resetRange({ sort: next.key });
     }
-    toggleSubjectMenu() {
-        return this.refresh({ subjectMenuOpen: !this.state.subjectMenuOpen });
-    }
     setSubject(subjectId, bankId) {
-        return this.resetRange({ subjectFilter: subjectId || 'all', bankFilter: bankId || '', subjectMenuOpen: false });
+        return this.resetRange({ subjectFilter: subjectId || 'all', bankFilter: bankId || '' });
     }
     clearFilters() {
         return this.resetRange({ subjectFilter: 'all', bankFilter: '', activeChip: this.state.activeChip === 'subjective' ? 'subjective' : 'all' });
@@ -303,27 +227,36 @@ class WrongBookViewModel {
         else return this.withToast('一次最多选 1000 题');
         return this.refresh({});
     }
-    toggleManage() {
-        if (this.state.type === TYPE_WRONG) return null;
-        return this.refresh({ manage: !this.state.manage });
+    // 弹窗打开时固定账号，确认后只对该账号提交一次。
+    prepareClearWrongBook() {
+        return this.state.type === TYPE_WRONG ? this.prepareCollectionChange() : null;
     }
-    // ---------- 写操作 ----------
-    removeItem(questionId) {
-        if (!questionId) {
-            return null;
-        }
-        if (this.state.type === TYPE_WRONG) return null;
-        return this.repository.removeQuestionFavorites(this.storage, [questionId]).then(() => this.refreshRemote({ force: true })).then(() => {
-            if (this.state.page > this.buildViewData().pageCount) {
-                this.state.page = this.buildViewData().pageCount;
-                return this.refreshRemote();
+    prepareClearFavorites() {
+        return this.state.type === TYPE_FAVORITE ? this.prepareCollectionChange() : null;
+    }
+    prepareCollectionChange(questionId) {
+        const favorite = this.state.type === TYPE_FAVORITE;
+        if (this.state.picking || (questionId && !favorite)) return null;
+        const { token } = this.repository.getAuth(this.storage);
+        if (!token) return null;
+        return async () => {
+            if (questionId) {
+                await this.repository.removeQuestionFavorite(this.storage, questionId, token);
+            } else if (favorite) {
+                await this.repository.clearFavorites(this.storage, token);
+            } else {
+                await this.repository.clearWrongBook(this.storage, token);
             }
-            return this.withToast('已取消收藏');
-        });
-    }
-    clearFavorites() {
-        if (this.state.type === TYPE_WRONG) return null;
-        return this.repository.clearFavorites(this.storage).then(() => { this.state.page = 1; return this.refreshRemote({ force: true }); }).then(() => this.withToast('已清空收藏'));
+            if (this.repository.getAuth(this.storage).token !== token) return null;
+            if (!questionId) {
+                this.tabFilters = {};
+                this.resetRange({ activeChip: 'all', subjectFilter: 'all', bankFilter: '' });
+            }
+            await this.refreshRemote({ force: true });
+            if (this.repository.getAuth(this.storage).token !== token) return null;
+            if (questionId) this.state.page = Math.min(this.state.page, this.buildViewData().pageCount);
+            return this.withToast(questionId ? '已取消收藏' : favorite ? '已清空收藏' : '已清空错题本');
+        };
     }
     withToast(title) {
         const result = this.refresh({});
@@ -331,17 +264,12 @@ class WrongBookViewModel {
         return result;
     }
     // 同科目可跨题库。自由选题只提交勾选的 ID，整组练习由服务端在完整筛选范围取题。
-    createPracticeCommand({ id, subjectId } = {}) {
+    createPracticeCommand({ id, subjectId } = {}, retry = true) {
         const options = this.remoteOptions();
         const view = this.buildViewData();
-        const toast = title => ({ command: { type: 'toast', title } });
+        const toast = title => ({ data: view, command: { type: 'toast', title } });
         let target, ids;
-        if (options.kind === 'FAVORITE') {
-            const summary = this.repository.getRemoteCollectionSummary(this.storage, options.kind);
-            const facets = (summary && summary.facets || []).filter(item => !options.subjectId || item.subjectId === options.subjectId);
-            if (facets.length > 1 && view.filteredCount) return toast('请先筛选同一题库的题目进行练习');
-            if (facets.length === 1) target = { id: facets[0].subjectId, bankIds: [facets[0].questionBankId] };
-        } else if (id || view.picking) {
+        if (id || view.picking) {
             const items = view.items.filter(item => item.available && (id ? item.id === id : item.selected));
             if (!items.length) return toast(id ? '这道题暂不可练习' : '请先选择题目');
             if (items.some(item => item.subjectId !== items[0].subjectId)) return toast('请选择同一科目的题目');
@@ -356,11 +284,20 @@ class WrongBookViewModel {
         const scope = { questionBankId: target.bankIds[0], selectionKind: options.kind, collectionChip: options.chip };
         if (target.bankIds.length > 1) scope.questionBankIds = target.bankIds;
         if (ids) scope.questionIds = ids;
+        const identity = this.repository.getAuth && this.repository.getAuth(this.storage).token;
         return preparePracticeRoute(this.storage, this.repository, scope, ids ? { count: ids.length } : undefined).then(({ route }) => {
             if (scope.questionBankIds) route.bankIds = target.bankIds.join(',');
             if (ids && !route.selectionKey) route.ids = ids.join(',');
             Object.assign(route, { subjectId: target.id, selectionKind: options.kind, collectionChip: options.chip });
             return { command: { type: 'navigate', url: '/page/practice/index?' + routeQuery(route) } };
+        }).catch(async error => {
+            if (error.statusCode !== 404) throw error;
+            if (retry) {
+                await this.refreshRemote({ force: true });
+                if (identity && this.repository.getAuth(this.storage).token !== identity) return null;
+                if (!ids) return this.createPracticeCommand({ subjectId: target.id }, false);
+            }
+            return this.withToast('题库已更新，请重新选择可练习的题目');
         });
     }
 }

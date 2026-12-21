@@ -13,6 +13,7 @@ data class StatisticsView(val startDate: LocalDate,val endDateExclusive: LocalDa
                           val selfRatedCount: Long,val selfRatedCorrectCount: Long,val selfRatedWrongCount: Long,val durationSeconds: Long,
                           val answerAttemptCount: Long,val distinctQuestionCount: Long,val objectiveAnsweredCount: Long,val objectiveCorrectCount: Long,val includedSessionIds: List<UUID> = emptyList(),val knownQuestionIds: List<UUID> = emptyList(),val assessmentFacts: List<PendingAssessmentFact> = emptyList())
 data class DayView(val date: LocalDate,val practiceCount: Long,val answeredCount: Long,val correctCount: Long,val durationSeconds: Long,val objectiveAnsweredCount: Long=0,val includedSessionIds: List<UUID> = emptyList())
+data class ClearWrongBookResult(val cleared: Boolean)
 data class WrongView(val questionId: UUID,val questionBankId: UUID,val stem: String,val type: String,val lastOutcome: String,val lastPracticedAt: Instant,val rightCount: Long,val wrongCount: Long,val available: Boolean,val subjectId: UUID?=null,val subjectName: String?=null,val questionBankName: String?=null,val contentFormat: String="PLAIN_TEXT",val presentation: String="STANDARD")
 
 data class LocalStatisticsInput(val period: String="WEEK",val periodDate: LocalDate?=null,val pendingSessionIds: List<UUID> = emptyList(),val pendingAssessmentItemIds: List<UUID> = emptyList())
@@ -21,6 +22,12 @@ data class LocalDaysInput(val startDate: LocalDate,val endDateExclusive: LocalDa
 @Service
 @Transactional(readOnly=true)
 class LearningService(private val sql: LearningMapper,private val reads: LearningReadMapper,private val clock: Clock) {
+    @Transactional
+    fun clearWrongBook(userId: UUID): ClearWrongBookResult {
+        sql.clearWrongBook(userId)
+        return ClearWrongBookResult(true)
+    }
+
     private val zone=ZoneId.of("Asia/Shanghai")
     private val minimumDate=LocalDate.of(1900,1,1)
     private val maximumDateExclusive=LocalDate.of(2201,1,1)
