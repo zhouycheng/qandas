@@ -51,7 +51,7 @@ Actions runner 使用 GitHub 托管环境。服务器上的 Compose、脚本和�
 | `deploy-backend.yml` | `BACKEND_TS_OAUTH_CLIENT_ID`、`BACKEND_TS_AUDIENCE` | `BACKEND_DEPLOY_SSH_KEY`、`BACKEND_DEPLOY_SSH_KNOWN_HOSTS` |
 | `deploy-frontend.yml` | `FRONTEND_TS_OAUTH_CLIENT_ID`、`FRONTEND_TS_AUDIENCE` | `FRONTEND_DEPLOY_SSH_KEY`、`FRONTEND_DEPLOY_SSH_KNOWN_HOSTS` |
 
-两位所有者分别在自己的 Tailnet 建立 GitHub OIDC trust credential，scope 仅 `auth_keys`，标签为 `tag:qanda-ci`。使用 GitHub 返回的当前仓库身份前缀构造 Subject，限定 `refs/heads/main`；自定义 claim `workflow_ref` 分别限定为 `<当前仓库全名>/.github/workflows/deploy-backend.yml@refs/heads/main` 和 `<当前仓库全名>/.github/workflows/deploy-frontend.yml@refs/heads/main`。当前仓库名为 `QandAS`，仓库级 Secrets 分别保存两位所有者的凭据。
+两位所有者分别在自己的 Tailnet 建立 GitHub OIDC trust credential，scope 仅 `auth_keys`，标签为 `tag:qanda-ci`。使用 GitHub 返回的当前仓库身份前缀构造 Subject，限定 `refs/heads/main`；自定义 claim `workflow_ref` 分别限定为 `<当前仓库全名>/.github/workflows/deploy-backend.yml@refs/heads/main` 和 `<当前仓库全名>/.github/workflows/deploy-frontend.yml@refs/heads/main`。当前仓库名为 `qandas`，仓库级 Secrets 分别保存两位所有者的凭据。
 
 在 [Tailscale Trust credentials](https://console.tailscale.com/admin/settings/trust-credentials) 中选择 **Credential → OpenID Connect**，Issuer 选择 GitHub，填入 Subject 和本节点的 `workflow_ref`，权限只选 **Auth Keys → Write**，授权标签选择 `tag:qanda-ci`。生成后把 Client ID 和 Audience 分别存入上表对应的 GitHub Secrets。该方式使用 GitHub 的短期身份令牌；Client ID 和 Audience 是身份标识。[官方配置说明](https://tailscale.com/docs/features/workload-identity-federation)
 

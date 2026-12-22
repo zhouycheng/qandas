@@ -120,7 +120,7 @@ class SourceBuildTests(unittest.TestCase):
             source = Path(directory) / 'source'
             build.fetch(source, 'a' * 40, 'ghs_testsecret')
             connect.assert_called_once_with('codeload.github.com', timeout=120)
-            connect.return_value.request.assert_called_once_with('GET', '/zhouycheng/QandAS/tar.gz/' + 'a' * 40,
+            connect.return_value.request.assert_called_once_with('GET', '/zhouycheng/qandas/tar.gz/' + 'a' * 40,
                                                                headers={'Authorization': 'Bearer ghs_testsecret'})
             connect.return_value.close.assert_called_once()
             self.assertEqual((source / 'apps/api/mvnw').stat().st_mode & 0o777, 0o755)

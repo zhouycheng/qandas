@@ -73,7 +73,7 @@ def fetch(source, revision, token):
     connection = http.client.HTTPSConnection('codeload.github.com', timeout=120)
     try:
         # Do not follow redirects with the source credential.
-        connection.request('GET', '/zhouycheng/QandAS/tar.gz/' + revision,
+        connection.request('GET', '/zhouycheng/qandas/tar.gz/' + revision,
                            headers={'Authorization': 'Bearer ' + token})
         response = connection.getresponse()
         if response.status != 200:
@@ -150,7 +150,7 @@ def build_image(request, kind, dockerfile, context):
     revision, role = request['revision'], request['role']
     tag = f'qanda-local/{kind}:{request["operation_id"]}'
     build_args = ['--load', '--progress=plain',
-                  '--label', 'org.opencontainers.image.source=https://github.com/zhouycheng/QandAS',
+                  '--label', 'org.opencontainers.image.source=https://github.com/zhouycheng/qandas',
                   '--label', f'org.opencontainers.image.revision={revision}', '--label', f'qanda.role={role}',
                   '-t', tag, '-f', dockerfile, context]
     # The Docker Engine builder reuses the runtime base pulled above instead of resolving it remotely.
