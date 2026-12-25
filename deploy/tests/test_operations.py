@@ -42,6 +42,8 @@ class OperationsTests(unittest.TestCase):
         for user, original in [('qanda-deploy', 'shell api'), ('qanda-debug', 'deploy'),
                                ('qanda-debug', 'bash'), ('qanda-debug', 'internal-sftp'),
                                ('qanda-deploy', 'deploy; whoami'), ('other-user', 'status'),
+                               ('qanda-deploy', 'deploy backend'), ('qanda-deploy', 'deploy web extra'),
+                               ('qanda-deploy', 'apply admin'), ('qanda-deploy', ''),
                                ('qanda-deploy', ''), ('qanda-debug', '')]:
             with self.subTest(user=user, original=original), self.assertRaises(ValueError):
                 entry.command(user, original)
@@ -80,6 +82,22 @@ class OperationsTests(unittest.TestCase):
                 with patch.object(deployctl, 'run', side_effect=['a' * 64, json.dumps([bad])]), self.assertRaises(RuntimeError):
                     deployctl.owned_container('api')
 
+    def test_frontend_web_and_admin_containers_require_their_own_assets_mount(self):
+        with patch.object(deployctl, 'node_role', return_value='frontend'):
+            for service, source_dir in (('web', 'web-assets'), ('admin', 'admin-web-assets')):
+                spec = container()
+                spec['Config']['Labels']['com.docker.compose.service'] = service
+                spec['NetworkSettings']['Networks'] = {'qanda-application': {}}
+                spec['Mounts'] = [{'Type': 'bind', 'Source': '/srv/qanda/' + source_dir,
+                                   'Destination': '/srv/qanda-assets', 'RW': False}]
+                with patch.object(deployctl, 'run', side_effect=['a' * 64, json.dumps([spec])]):
+                    self.assertEqual(deployctl.owned_container(service)['Id'], 'a' * 64)
+                # Mounting the other component's asset directory must be rejected.
+                spec['Mounts'][0]['Source'] = '/srv/qanda/' + ('admin-web-assets' if service == 'web' else 'web-assets')
+                with patch.object(deployctl, 'run', side_effect=['a' * 64, json.dumps([spec])]), \
+                        self.assertRaisesRegex(RuntimeError, 'mount'):
+                    deployctl.owned_container(service)
+
     def test_shell_executes_inside_the_selected_container(self):
         with patch.object(deployctl, 'node_role', return_value='backend'), patch.object(deployctl, 'protected'), \
                 patch.object(deployctl, 'owned_container', return_value=container()), \
@@ -117,13 +135,13 @@ class OperationsTests(unittest.TestCase):
         self.assertLess(events.index(('tailnet-ready',)), events.index(('/usr/local/lib/qanda/network-guard.py',)))
 
     def test_each_node_accepts_only_its_own_release(self):
-        for role, kind in [('frontend', 'web'), ('backend', 'backend')]:
+        for role, kind, component in [('frontend', 'web', 'web'), ('frontend', 'admin', 'admin'), ('backend', 'backend', None)]:
             with patch.object(deployctl, 'node_role', return_value=role):
                 value = {'revision': 'a'*40, kind: 'sha256:'+'b'*64}
-                self.assertEqual(deployctl.validate_release(value), value)
+                self.assertEqual(deployctl.validate_release(value, component=component), value)
                 for invalid in [dict(value, other='sha256:'+'c'*64),
                                 dict(value, **{kind: 'ghcr.io/zhouycheng/qanda-'+kind+'@sha256:'+'b'*64})]:
-                    with self.assertRaises(ValueError): deployctl.validate_release(invalid)
+                    with self.assertRaises(ValueError): deployctl.validate_release(invalid, component=component)
 
     def test_backend_release_does_not_require_a_web_image_or_start_a_web_candidate(self):
         def command(args, **kwargs):

@@ -1,4 +1,5 @@
 import { downloadFile } from '../../lib/download-file'
+import { basePath } from '../../lib/base-path'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Dropdown, Input, Menu, Message, Modal, Select, Spin, Tag } from '@arco-design/web-react'
 import { IconDown, IconDownload, IconEdit, IconExport, IconMore, IconPlus } from '@arco-design/web-react/icon'
@@ -91,7 +92,7 @@ export function BankWorkspacePage() {
           catch (error) { Message.error((error as Error).message) }
           finally { setExporting(false) }
         }}>导出 ZIP</Button>
-        <Button className="bank-rail-action" size="small" icon={<IconDownload />} href="/qanda-bank-skills.zip" download="qanda-bank-skills.zip">下载 SKILL</Button>
+        <Button className="bank-rail-action" size="small" icon={<IconDownload />} href={basePath('qanda-bank-skills.zip')} download="qanda-bank-skills.zip">下载 SKILL</Button>
       </div>
     </aside>
     <section className="bw-bank-panel" aria-label="题库题目">

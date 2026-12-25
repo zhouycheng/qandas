@@ -26,7 +26,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
-      scope: frontend
+      scope: admin
   deploy:
     needs: [guard, verify]
     if: ${{ !cancelled() && needs.guard.result == 'success' && (inputs.operation == 'check' || inputs.operation == 'rollback' || needs.verify.result == 'success') }}
@@ -58,6 +58,7 @@ jobs:
           OPERATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}-frontend
           DEPLOY_TARGETS: ${{ secrets.DEPLOY_TARGETS }}
           DEPLOY_NODE: frontend
+          DEPLOY_COMPONENT: admin
           DEPLOY_SSH_KEY: ${{ secrets.FRONTEND_DEPLOY_SSH_KEY }}
           DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.FRONTEND_DEPLOY_SSH_KNOWN_HOSTS }}
         run: python3 deploy/dispatch.py

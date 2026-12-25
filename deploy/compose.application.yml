@@ -90,6 +90,20 @@ services:
         ipv4_address: 172.29.71.10
     restart: unless-stopped
     mem_limit: 64m
+  admin:
+    image: ${ADMIN_IMAGE:?digest required}
+    environment:
+      QANDA_API_UPSTREAM: ${PRODUCTION_API_UPSTREAM:-http://api:8083}
+      QANDA_MCP_UPSTREAM: ${PRODUCTION_MCP_UPSTREAM:-${PRODUCTION_API_UPSTREAM:-http://bank-mcp:8090}}
+      QANDA_MONITOR_UPSTREAM: ${PRODUCTION_MONITOR_UPSTREAM:-http://monitor:8083}
+      QANDA_GATEWAY_KEY: ${PUBLIC_GATEWAY_KEY:-}
+    volumes: [/srv/qanda/admin-web-assets:/srv/qanda-assets:ro]
+    ports: [127.0.0.1:18084:8080]
+    networks:
+      application:
+        ipv4_address: 172.29.71.11
+    restart: unless-stopped
+    mem_limit: 64m
   schema-init:
     <<: *backend
     entrypoint: [java, -Xmx192m, -jar, /app/app.jar]

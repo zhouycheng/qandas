@@ -1,4 +1,6 @@
 """Build a fixed repository revision in disposable, resource-limited containers."""
+import contextlib
+import fcntl
 import http.client
 import os
 from pathlib import Path, PurePosixPath
@@ -103,10 +105,37 @@ def fetch(source, revision, token):
         connection.close()
 
 
+def build_container_name(component=None):
+    return f'{BUILD_NAME}-{component}' if component else BUILD_NAME
+
+
+@contextlib.contextmanager
+def build_lock():
+    # Only one memory-capped source build may run on this host at a time.
+    BUILD_ROOT.mkdir(parents=True, exist_ok=True)
+    with (BUILD_ROOT / 'build.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def build(request, mark):
-    revision, role = request['revision'], request['role']
+    role = request['role']
+    component = request.get('component') if role == 'frontend' else None
+    if role == 'frontend' and component not in ('web', 'admin'):
+        raise ValueError('Frontend source builds require component web or admin')
+    if role != 'frontend' and 'component' in request:
+        raise ValueError('Only the frontend node supports components')
     resources()
-    with tempfile.TemporaryDirectory(prefix='qanda-source-', dir=BUILD_ROOT) as temporary:
+    with build_lock():
+        resources()
+        return _build(request, mark, role, component)
+
+
+def _build(request, mark, role, component):
+    revision = request['revision']
+    build_name = build_container_name(component)
+    prefix = f'qanda-source-{component}-' if component else 'qanda-source-'
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=BUILD_ROOT) as temporary:
         source = Path(temporary) / 'source'
         mark('fetching-source')
         fetch(source, revision, request.pop('token'))
@@ -115,43 +144,46 @@ def build(request, mark):
             if not path.is_symlink():
                 os.chown(path, 65534, 65534)
         source.chmod(0o755)
-        cache = CACHE_ROOT / role
+        cache = CACHE_ROOT / (f'{role}-{component}' if component else role)
         cache.mkdir(parents=True, exist_ok=True)
         os.chown(cache, 65534, 65534)
         image = JAVA_IMAGE if role == 'backend' else NODE_IMAGE
         ensure_image(image)
         ensure_image(RUNTIME_IMAGE if role == 'backend' else WEB_RUNTIME_IMAGE)
+        app = 'apps/api' if role == 'backend' else f'apps/{component or "admin"}'
         script = ('cd /source/apps/api && ./mvnw -B -Dmaven.repo.local=/cache/maven -Dmaven.test.skip=true package'
                   if role == 'backend' else
                   'npm --prefix packages/content-format ci && '
                   'npm install --prefix /cache/tools pnpm@11.25.0 && '
-                  '/cache/tools/node_modules/.bin/pnpm --dir apps/admin install --frozen-lockfile && '
-                  '/cache/tools/node_modules/.bin/pnpm --dir apps/admin build')
+                  f'/cache/tools/node_modules/.bin/pnpm --dir {app} install --frozen-lockfile && '
+                  f'/cache/tools/node_modules/.bin/pnpm --dir {app} build')
         mark('building-application')
         try:
-            command('docker', 'run', '--rm', '--name', BUILD_NAME, '--user', '65534:65534',
+            command('docker', 'run', '--rm', '--name', build_name, '--user', '65534:65534',
                     '--cpus=1', '--memory=1g', '--memory-swap=1g', '--pids-limit=256',
                     '--cap-drop=ALL', '--security-opt=no-new-privileges:true',
                     '-e', 'HOME=/cache', '-e', 'MAVEN_OPTS=-Xmx640m', '-e', 'NODE_OPTIONS=--max-old-space-size=768',
                     '-v', f'{source}:/source', '-v', f'{cache}:/cache', '-w', '/source', image, 'sh', '-ec', script)
         finally:
-            subprocess.run(['docker', 'rm', '-f', BUILD_NAME], capture_output=True, timeout=30)
+            subprocess.run(['docker', 'rm', '-f', build_name], capture_output=True, timeout=30)
         mark('building-image')
         release = {'revision': revision}
         if role == 'backend':
             release['backend'] = build_image(request, 'backend', source / 'apps/api/Dockerfile', source / 'apps/api')
             release['mcp'] = build_image(request, 'mcp', source / 'apps/mcp/Dockerfile', source)
         else:
-            release['web'] = build_image(request, 'web', source / 'deploy/web.Dockerfile', source)
+            dockerfile = source / ('deploy/web.Dockerfile' if component == 'web' else 'deploy/admin-web.Dockerfile')
+            release[component] = build_image(request, component, dockerfile, source, component=component)
         return release
 
 
-def build_image(request, kind, dockerfile, context):
+def build_image(request, kind, dockerfile, context, component=None):
     revision, role = request['revision'], request['role']
     tag = f'qanda-local/{kind}:{request["operation_id"]}'
     build_args = ['--load', '--progress=plain',
                   '--label', 'org.opencontainers.image.source=https://github.com/zhouycheng/qandas',
                   '--label', f'org.opencontainers.image.revision={revision}', '--label', f'qanda.role={role}',
+                  *(['--label', f'qanda.component={component}'] if component else []),
                   '-t', tag, '-f', dockerfile, context]
     # The Docker Engine builder reuses the runtime base pulled above instead of resolving it remotely.
     command('docker', 'buildx', 'build', '--builder', 'default',

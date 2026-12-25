@@ -15,14 +15,22 @@ import deployctl as deploy
 import dispatch
 
 
+def compiler_script(calls):
+    compiler = next(call for call in calls if call[:2] == ('docker', 'run'))
+    return compiler[-1]
+
+
 class SourceBuildTests(unittest.TestCase):
     def test_deploy_error_output_shows_validation_reason_but_hides_subprocess_details(self):
         self.assertEqual(deploy.error_message(ValueError('Invalid operation identity')), 'Invalid operation identity')
         self.assertEqual(deploy.error_message(subprocess.CalledProcessError(1, ['sudo'], stderr='private output')),
                          'CalledProcessError')
 
-    def request(self, role='backend'):
-        return dict(operation_id='123-2-' + role, role=role, revision='a' * 40, token='ghs_testsecret')
+    def request(self, role='backend', component=None):
+        value = dict(operation_id='123-2-' + role, role=role, revision='a' * 40, token='ghs_testsecret')
+        if role == 'frontend':
+            value['component'] = component or 'web'
+        return value
 
     def test_missing_build_images_are_pulled_with_bounded_retries(self):
         with patch.object(build, 'command', side_effect=[RuntimeError()] * 4) as command, \
@@ -49,9 +57,10 @@ class SourceBuildTests(unittest.TestCase):
 
 
     def test_builds_both_roles_with_limits_and_cleans_up_on_oom(self):
-        for role in ('backend', 'frontend'):
+        targets = [('backend', None), ('frontend', 'web'), ('frontend', 'admin')]
+        for role, component in targets:
             for failure in (False, True):
-                with self.subTest(role=role, failure=failure), tempfile.TemporaryDirectory() as directory:
+                with self.subTest(role=role, component=component, failure=failure), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     calls, phases = [], []
                     def fetch(source, revision, token):
@@ -67,7 +76,8 @@ class SourceBuildTests(unittest.TestCase):
                             patch.object(build, 'fetch', side_effect=fetch), patch.object(build, 'resources'), \
                             patch.object(build.os, 'chown'), patch.object(build, 'command', side_effect=command), \
                             patch.object(build.subprocess, 'run') as cleanup:
-                        request = self.request(role)
+                        request = self.request(role, component)
+                        image_key = 'backend' if role == 'backend' else component
                         if failure:
                             with self.assertRaises(RuntimeError):
                                 build.build(request, phases.append)
@@ -76,9 +86,16 @@ class SourceBuildTests(unittest.TestCase):
                             self.assertEqual('mcp' in result, role == 'backend')
                             if role == 'backend':
                                 self.assertTrue(any(str(arg).endswith('apps/mcp/Dockerfile') for call in calls for arg in call))
-                            self.assertEqual(result['backend' if role == 'backend' else 'web'], 'sha256:' + 'b' * 64)
+                            else:
+                                dockerfile = 'deploy/web.Dockerfile' if component == 'web' else 'deploy/admin-web.Dockerfile'
+                                self.assertTrue(any(str(arg).endswith(dockerfile) for call in calls for arg in call))
+                                expected_app = f'apps/{component}'
+                                self.assertIn(f'--dir {expected_app} build', compiler_script(calls))
+                            self.assertEqual(result[image_key], 'sha256:' + 'b' * 64)
                         self.assertNotIn('token', request)
                         compiler = next(call for call in calls if call[:2] == ('docker', 'run'))
+                        expected_name = f'qanda-release-build-{component}' if component else build.BUILD_NAME
+                        self.assertEqual(compiler[compiler.index('--name') + 1], expected_name)
                         for flag in ('--cpus=1', '--memory=1g', '--memory-swap=1g', '--cap-drop=ALL'):
                             self.assertIn(flag, compiler)
                         self.assertNotIn('ghs_testsecret', str(calls))
@@ -92,9 +109,22 @@ class SourceBuildTests(unittest.TestCase):
                             self.assertIn('--builder', image_build)
                             self.assertIn('default', image_build)
                             self.assertEqual(image_build.count('--resource'), 4)
+                            if component:
+                                self.assertIn(f'qanda.component={component}', image_build)
                             self.assertFalse(any(call[:3] == ('docker', 'buildx', 'create') for call in calls))
                         cleanup.assert_called()
                     self.assertFalse(list(root.glob('qanda-source-*')))
+
+    def test_frontend_build_requires_explicit_component_and_validates_json_fields(self):
+        with patch.object(deploy, 'node_role', return_value='frontend'):
+            body = {'operation_id': '123-2-frontend', 'role': 'frontend', 'revision': 'a' * 40, 'token': 'ghs_test'}
+            deploy.validate_source_request(body, 'deploy')
+            with self.assertRaises(ValueError):
+                deploy.validate_source_request({**body, 'component': 'web'}, 'deploy')
+        with tempfile.TemporaryDirectory() as root, patch.object(build, 'resources') as resources:
+            with self.assertRaises(ValueError):
+                build.build(self.request('frontend', None) | {'component': 'bogus'}, lambda _: None)
+        resources.assert_not_called()
 
     def archive(self, entries, revision='a' * 40):
         output = io.BytesIO()
@@ -299,5 +329,41 @@ except TimeoutError: sys.exit(7)
         entry = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(entry)
         self.assertEqual(entry.command('qanda-deploy', 'release-logs')[-1], 'release-logs')
+        self.assertEqual(entry.command('qanda-deploy', 'deploy admin')[-2:], ['deploy', 'admin'])
+        self.assertEqual(entry.command('qanda-deploy', 'status web')[-2:], ['status', 'web'])
         with self.assertRaises(ValueError):
             entry.command('qanda-debug', 'release-logs')
+        with self.assertRaises(ValueError):
+            entry.command('qanda-deploy', 'deploy web --extra')
+
+    def test_frontend_queue_writes_component_state_and_isolated_systemd_unit(self):
+        from types import SimpleNamespace
+        import json
+        for comp in ('web', 'admin'):
+            with self.subTest(comp=comp), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                body = {'operation_id': '123-2-frontend', 'role': 'frontend', 'revision': 'a' * 40, 'token': 'ghs_test'}
+                stdin = SimpleNamespace(buffer=io.BytesIO((json.dumps(body) + '\n').encode()))
+                request_file = root / 'release-request.json'
+                with patch.object(deploy, 'STATE', root), patch.object(deploy, 'REQUEST', request_file), \
+                        patch.object(deploy, 'protected'), patch.object(deploy, 'preflight'), \
+                        patch.object(deploy, 'node_role', return_value='frontend'), \
+                        patch.object(deploy, 'boot_id', return_value='boot'), patch.object(deploy.os, 'geteuid', return_value=0), \
+                        patch.object(deploy.sys, 'argv', ['deployctl', 'deploy', comp]), patch.object(deploy.sys, 'stdin', stdin), \
+                        patch.object(deploy, 'run') as run, contextlib.redirect_stdout(io.StringIO()):
+                    deploy.main()
+                queued = deploy.read(root / 'components' / comp / 'operation.json')
+                self.assertEqual(queued['operation_id'], '123-2-frontend')
+                self.assertFalse((root / 'components' / ('admin' if comp == 'web' else 'web')).exists())
+                saved_request = deploy.read(root / f'release-request-{comp}.json')
+                self.assertEqual(saved_request['component'], comp)
+                self.assertNotIn('token', str(queued))
+                self.assertIn('--unit=qanda-release-' + comp, run.call_args.args)
+                self.assertIn(f'reconcile {comp}', str(run.call_args.args))
+                self.assertEqual(run.call_args.args[-2:], ('apply', comp))
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(deploy, 'STATE', Path(directory)), \
+                patch.object(deploy, 'protected'), patch.object(deploy, 'node_role', return_value='frontend'), \
+                patch.object(deploy.os, 'geteuid', return_value=0), patch.object(deploy.sys, 'argv', ['deployctl', 'deploy']):
+            with self.assertRaises(ValueError):
+                deploy.main()

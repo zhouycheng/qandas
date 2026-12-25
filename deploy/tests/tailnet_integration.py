@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -320,6 +321,53 @@ def main():
         assert get(control, f'http://{other_host}:38191') == 'HOST'
         assert get(control, f'http://{other_host}:38192') == 'OTHER'
         assert get(member, f'http://{ip(20)}:8080/api/v1/health') == 'API:' + ip(10) + ':'
+
+        # Validate host HTTPS template syntax and verify /admin split and OAuth consent redirect.
+        start('student-origin', app, 'server { listen 8080; location / { return 200 "STUDENT:$uri"; } }', ip(45))
+        start('admin-origin', app, 'server { listen 8080; location / { return 200 "ADMIN:$uri"; } }', ip(46))
+        site_conf = ((DEPLOY / 'nginx-site.conf').read_text()
+                     .replace('http://127.0.0.1:18084/', f'http://{ip(46)}:8080/')
+                     .replace('http://127.0.0.1:18083', f'http://{ip(45)}:8080')
+                     .replace('/etc/letsencrypt/live/qanda.zhoust.cn/fullchain.pem', '/fixture/ca.pem')
+                     .replace('/etc/letsencrypt/live/qanda.zhoust.cn/privkey.pem', '/fixture/key.pem'))
+        start('edge-site', app, site_conf, ip(47), port='127.0.0.1:38194:80',
+              files={certificate: '/fixture/ca.pem', key: '/fixture/key.pem'})
+        for _ in range(20):
+            try:
+                with urllib.request.urlopen('http://127.0.0.1:38194/', timeout=2) as response:
+                    if response.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            raise AssertionError('Host nginx site did not start')
+        docker('exec', names[-1], 'nginx', '-t')
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect)
+        def fetch(path):
+            try:
+                with opener.open('http://127.0.0.1:38194' + path, timeout=5) as response:
+                    return response.status, dict(response.headers), response.read().decode()
+            except urllib.error.HTTPError as error:
+                with error:
+                    return error.code, dict(error.headers), error.read().decode()
+
+        code, headers, body = fetch('/admin')
+        assert code == 301 and headers.get('Location', '').endswith('/admin/'), (code, headers)
+        code, _, body = fetch('/admin/')
+        assert code == 200 and body == 'ADMIN:/', (code, body)
+        code, _, body = fetch('/admin/assets/app.js')
+        assert code == 200 and body == 'ADMIN:/assets/app.js', (code, body)
+        code, headers, _ = fetch('/agent-authorize?client_id=c1&state=s2')
+        assert code == 302 and headers.get('Location', '').endswith(
+            '/admin/agent-authorize?client_id=c1&state=s2'), (code, headers)
+        code, _, body = fetch('/')
+        assert code == 200 and body == 'STUDENT:/', (code, body)
+        print('PASS: host nginx site config and /admin, /agent-authorize and student root routing')
         print('PASS: sanitized HTTP health staging; no HTTP credential forwarding; verified HTTPS; '
               'combined internal HTTP; gateway credential enforcement and stripping; API, monitoring and MCP routing; '
               'SSE streaming; deny-only security-agent coexistence; source and host isolation')

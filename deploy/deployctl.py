@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Restricted single-host 题小搭 deployment. Configuration and state are root-owned."""
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -25,8 +26,67 @@ STATE = Path('/var/lib/qanda-deploy')
 REQUEST = Path('/run/qanda-release-request.json')
 INPUT_TIMEOUT_SECONDS = 30
 SERVICES = ('api', 'worker', 'monitor', 'bank-mcp', 'web')
+FRONTEND_COMPONENTS = {
+    'web': {'service': 'web', 'image': 'web', 'assets_dir': 'web-assets', 'port': 18083, 'title': '题小搭 · 题库练习'},
+    'admin': {'service': 'admin', 'image': 'admin', 'assets_dir': 'admin-web-assets', 'port': 18084, 'title': '题小搭管理端'},
+}
 GATEWAY_IMAGE = 'nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236'
 PULL_TIMEOUT_SECONDS = 15 * 60
+_CURRENT_COMPONENT = None
+
+
+@contextlib.contextmanager
+def component_scope(component):
+    global _CURRENT_COMPONENT
+    previous = _CURRENT_COMPONENT
+    _CURRENT_COMPONENT = component
+    try:
+        yield component
+    finally:
+        _CURRENT_COMPONENT = previous
+
+
+def active_component(component=None):
+    return component if component is not None else _CURRENT_COMPONENT
+
+
+def resolve_component(component, required=True):
+    role = node_role()
+    comp = active_component(component)
+    if role == 'frontend':
+        if comp in FRONTEND_COMPONENTS:
+            return comp
+        if not required and comp is None:
+            return None
+        raise ValueError('Frontend releases must select component web or admin')
+    if comp is not None:
+        raise ValueError('Components are only supported on the frontend node')
+    return None
+
+
+def state_dir(component=None):
+    comp = active_component(component)
+    if comp is not None and node_role() == 'frontend':
+        return STATE / 'components' / comp
+    return STATE
+
+
+def request_path(component=None):
+    comp = active_component(component)
+    if comp is not None and node_role() == 'frontend':
+        return REQUEST.with_name(f'release-request-{comp}.json')
+    return REQUEST
+
+
+def unit_name(component=None):
+    comp = active_component(component)
+    return f'qanda-release-{comp}' if comp is not None and node_role() == 'frontend' else 'qanda-release'
+
+
+def ensure_state_dir(component=None):
+    directory = state_dir(component)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return directory
 
 
 def node_role():
@@ -36,8 +96,13 @@ def node_role():
     return role
 
 
-def services(release=None):
-    owned = ('web',) if node_role() == 'frontend' else SERVICES[:-1] if node_role() == 'backend' else SERVICES
+def services(release=None, component=None):
+    role = node_role()
+    comp = active_component(component)
+    if role == 'frontend':
+        owned = (FRONTEND_COMPONENTS[comp]['service'],) if comp in FRONTEND_COMPONENTS else ('web', 'admin')
+    else:
+        owned = SERVICES[:-1] if role == 'backend' else SERVICES
     if release is not None and 'mcp' not in release:
         return tuple(service for service in owned if service != 'bank-mcp')
     return owned
@@ -60,6 +125,8 @@ def owned_container(service):
                 '--filter', 'label=com.docker.compose.project=qanda-application',
                 '--filter', 'label=com.docker.compose.service=' + service,
                 '--filter', 'label=com.docker.compose.oneoff=False').splitlines()
+    if not found:
+        raise KeyError(service)
     if len(found) != 1 or not re.fullmatch(r'[0-9a-f]{64}', found[0]):
         raise RuntimeError('Expected exactly one project application container')
     container = json.loads(run('docker', 'inspect', found[0]))[0]
@@ -72,18 +139,25 @@ def owned_container(service):
             or config.get('NetworkMode') == 'host' or config.get('PidMode') == 'host'
             or config.get('IpcMode') == 'host'):
         raise RuntimeError('Container does not satisfy the project isolation boundary')
-    expected_networks = {'qanda-application'} | (set() if service in ('web', 'bank-mcp') else {'qanda-data'})
+    expected_networks = {'qanda-application'} | (set() if service in ('web', 'admin', 'bank-mcp') else {'qanda-data'})
     if set(container['NetworkSettings']['Networks']) != expected_networks:
         raise RuntimeError('Unexpected application networks')
     for mount in container['Mounts']:
         if (mount['Type'] == 'volume' and mount.get('Name') == 'qanda-production-assets'
                 and mount['Destination'] == '/var/lib/qanda/assets' and service in ('api', 'worker', 'monitor')):
             continue
-        if (mount['Type'] == 'bind' and mount['Source'] == str(ROOT / 'web-assets')
-                and mount['Destination'] == '/srv/qanda-assets' and not mount['RW'] and service == 'web'):
+        if (mount['Type'] == 'bind' and mount['Destination'] == '/srv/qanda-assets' and not mount['RW']
+                and ((service == 'web' and mount['Source'] == str(ROOT / 'web-assets'))
+                     or (service == 'admin' and mount['Source'] == str(ROOT / 'admin-web-assets')))):
             continue
         raise RuntimeError('Unexpected application mount')
     return container
+
+
+def service_component(service):
+    if node_role() == 'frontend' and service in ('web', 'admin'):
+        return service
+    return None
 
 
 def debug(action, args):
@@ -91,8 +165,11 @@ def debug(action, args):
     protected(ROOT / 'node.json')
     if action == 'containers':
         result = []
-        for name in services(read(STATE / 'current.json')):
-            container = owned_container(name)
+        for name in ('web', 'admin') if node_role() == 'frontend' else services():
+            try:
+                container = owned_container(name)
+            except KeyError:
+                continue
             result.append({'service': name, 'image': container['Config']['Image'],
                            'state': container['State']['Status'],
                            'health': container['State'].get('Health', {}).get('Status')})
@@ -101,9 +178,10 @@ def debug(action, args):
     container = owned_container(service)
     identifier = container['Id']
     if action == 'restart':
-        with open(STATE / 'lock', 'w') as lock:
+        sd = ensure_state_dir(service_component(service))
+        with open(sd / 'lock', 'w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if read(STATE / 'operation.json', {}).get('phase') not in (None, 'complete', 'failed', 'rolled-back'):
+            if read(sd / 'operation.json', {}).get('phase') not in (None, 'complete', 'failed', 'rolled-back'):
                 raise RuntimeError('A release is in progress')
             run('docker', 'restart', '--time', '120', identifier)
         print('Container restarted; use containers to inspect readiness')
@@ -124,8 +202,9 @@ def run(*args, **kwargs):
     try:
         result = subprocess.run([str(x) for x in args], check=True, text=True, capture_output=True, **kwargs)
     except subprocess.CalledProcessError as error:
-        if read(STATE / 'operation.json', {}).get('operation_id'):
-            with (STATE / 'release.log').open('a') as log:
+        sd = state_dir()
+        if read(sd / 'operation.json', {}).get('operation_id') and (sd / 'release.log').exists():
+            with (sd / 'release.log').open('a') as log:
                 log.write(source_build.redact((error.stdout or '') + (error.stderr or '')))
         raise
     return result.stdout.strip()
@@ -144,8 +223,10 @@ def read(path, default=None):
     return json.loads(path.read_text()) if path.exists() else default
 
 
-def validate_release(release):
-    images = ('web',) if node_role() == 'frontend' else ('backend',) if node_role() == 'backend' else ('backend', 'web')
+def validate_release(release, component=None):
+    comp = resolve_component(component)
+    role = node_role()
+    images = ((FRONTEND_COMPONENTS[comp]['image'],) if comp else ()) if role == 'frontend' else ('backend',) if role == 'backend' else ('backend', 'web')
     required = {'revision', *images}
     if isinstance(release, dict) and 'mcp' in release and 'backend' in required:
         required.add('mcp')
@@ -174,13 +255,16 @@ def image_labels(image):
     return json.loads(run('docker', 'image', 'inspect', '--format', '{{json .Config.Labels}}', image))
 
 
-def require_image_labels(image, revision):
+def require_image_labels(image, revision, component=None):
     labels = image_labels(image) or {}
     if (labels.get('org.opencontainers.image.source') != 'https://github.com/zhouycheng/qandas'
             or labels.get('org.opencontainers.image.revision') != revision):
         raise RuntimeError('Image labels do not match this repository release')
     if labels.get('qanda.role') != node_role():
         raise RuntimeError('Local image role does not match this node')
+    comp = resolve_component(component)
+    if comp is not None and labels.get('qanda.component') != comp:
+        raise RuntimeError('Local image component does not match this frontend target')
 
 
 def pull_image(image):
@@ -195,7 +279,7 @@ def pull_image(image):
 
 
 def ensure_local_images(release):
-    for kind in ('backend', 'mcp', 'web'):
+    for kind in ('backend', 'mcp', 'web', 'admin'):
         if kind in release:
             require_image_labels(release[kind], release['revision'])
 
@@ -211,6 +295,7 @@ def compose(release, *args):
     # Compose interpolates inactive services too; scratch cannot start an unselected role.
     env = {**os.environ, 'BACKEND_IMAGE': release['backend'] if 'backend' in release else 'scratch',
            'WEB_IMAGE': release['web'] if 'web' in release else 'scratch',
+           'ADMIN_IMAGE': release['admin'] if 'admin' in release else 'scratch',
            'QANDA_MCP_IMAGE': release.get('mcp', 'scratch'), 'REVISION': release['revision']}
     command = ['docker', 'compose', '-p', 'qanda-application', '--env-file', ROOT / 'production.env']
     if (ROOT / 'node.env').exists():
@@ -325,11 +410,14 @@ def preflight(first=False):
 
 
 def assets(release):
-    container = run('docker', 'create', release['web'])
+    comp = active_component()
+    image_key = FRONTEND_COMPONENTS[comp]['image'] if comp in FRONTEND_COMPONENTS else 'web'
+    assets_name = FRONTEND_COMPONENTS[comp]['assets_dir'] if comp in FRONTEND_COMPONENTS else 'web-assets'
+    container = run('docker', 'create', release[image_key])
     try:
         with tempfile.TemporaryDirectory(prefix='qanda-assets-') as temporary:
             run('docker', 'cp', f'{container}:/usr/share/nginx/html/assets/.', temporary)
-            destination = ROOT / 'web-assets/assets'
+            destination = ROOT / assets_name / 'assets'
             destination.mkdir(parents=True, exist_ok=True)
             for source in Path(temporary).rglob('*'):
                 if source.is_symlink():
@@ -378,15 +466,28 @@ def health(release):
         if not container or run('docker', 'inspect', '-f', '{{.State.Health.Status}}', container) != 'healthy':
             raise RuntimeError('Public business gateway is not healthy')
         return
+    comp = active_component()
     resource = public_mcp_resource()
     origin = resource[:-4]
     with urllib.request.urlopen(origin + '/api/v1/health', timeout=15) as response:
         if json.load(response).get('status') != 'UP':
             raise RuntimeError('Public API check failed')
-    with urllib.request.urlopen(origin + '/', timeout=15) as response:
-        if b'<div id="root"' not in response.read():
-            raise RuntimeError('Public admin check failed')
-    if (image_labels(release['web']) or {}).get('qanda.mcp.gateway') == 'true':
+    if node_role() == 'frontend':
+        if comp not in FRONTEND_COMPONENTS:
+            raise ValueError('Frontend health check requires a component')
+        spec = FRONTEND_COMPONENTS[comp]
+        target = f'http://127.0.0.1:{spec["port"]}/' if comp == 'admin' else origin + '/'
+        with urllib.request.urlopen(target, timeout=15) as response:
+            body = response.read()
+        if b'<div id="root"' not in body or spec['title'].encode() not in body:
+            raise RuntimeError(f'Frontend {comp} page check failed')
+        if comp == 'admin':
+            return
+    else:
+        with urllib.request.urlopen(origin + '/', timeout=15) as response:
+            if b'<div id="root"' not in response.read():
+                raise RuntimeError('Public admin check failed')
+    if release.get('web') and (image_labels(release['web']) or {}).get('qanda.mcp.gateway') == 'true':
         with urllib.request.urlopen(origin + '/.well-known/oauth-protected-resource/mcp', timeout=15) as response:
             if json.load(response).get('resource') != resource:
                 raise RuntimeError('Public MCP gateway resource mismatch')
@@ -401,21 +502,23 @@ def health(release):
 
 
 def mark(phase):
-    state = read(STATE / 'operation.json', {})
+    sd = ensure_state_dir()
+    state = read(sd / 'operation.json', {})
     if state.get('operation_id'):
-        with (STATE / 'release.log').open('a') as log:
+        with (sd / 'release.log').open('a') as log:
             log.write('Phase: ' + phase + '\n')
     if phase == 'failed':
         state['failed_phase'] = state.get('phase')
-    atomic(STATE / 'operation.json', {**state, 'phase': phase, 'updated': int(time.time())})
+    atomic(sd / 'operation.json', {**state, 'phase': phase, 'updated': int(time.time())})
 
 
 def activate(release):
     # Persist the image variables so host restarts/manual compose commands use the same release.
-    desired = read(STATE / 'desired.json', {})
+    sd = ensure_state_dir()
+    desired = read(sd / 'desired.json', {})
     if 'mcp' in desired and 'mcp' not in release:
         compose(desired, 'rm', '--stop', '--force', 'bank-mcp')
-    atomic(STATE / 'desired.json', release)
+    atomic(sd / 'desired.json', release)
     compose(release, 'up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '240', *services(release))
     if node_role() == 'backend':
         start_public_gateway()
@@ -436,8 +539,17 @@ def activate(release):
 
 
 def apply(request):
+    comp = request.get('component')
+    if comp is not None:
+        comp = resolve_component(comp)
+    with component_scope(comp):
+        return _apply(request)
+
+
+def _apply(request):
     release = request['release']
-    current = read(STATE / 'current.json')
+    sd = ensure_state_dir()
+    current = read(sd / 'current.json')
     preflight(first=current is None)
     mark('pulling')
     ensure_local_images(release)
@@ -490,8 +602,8 @@ def apply(request):
             mark('failed')
         raise
     if current:
-        atomic(STATE / 'previous.json', current)
-    atomic(STATE / 'current.json', release)
+        atomic(sd / 'previous.json', current)
+    atomic(sd / 'current.json', release)
     mark('complete')
 
 
@@ -514,25 +626,36 @@ def validate_source_request(request, action):
 
 
 def reconcile(locked=False):
-    operation = read(STATE / 'operation.json', {})
+    comp = resolve_component(None, required=False)
+    with component_scope(comp):
+        return _reconcile(locked)
+
+
+def _reconcile(locked):
+    sd = ensure_state_dir()
+    operation = read(sd / 'operation.json', {})
     if operation.get('phase') in (None, 'complete', 'failed', 'rolled-back'):
         return
     if not locked:
-        with open(STATE / 'lock', 'w') as lock:
+        with open(sd / 'lock', 'w') as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return
-            return reconcile(locked=True)
-    active = subprocess.run(['systemctl', 'is-active', 'qanda-release.service'], capture_output=True, text=True, timeout=15).stdout.strip()
+            return _reconcile(locked=True)
+    unit = unit_name()
+    comp = active_component()
+    active = subprocess.run(['systemctl', 'is-active', unit + '.service'], capture_output=True, text=True, timeout=15).stdout.strip()
     if (operation.get('boot_id') and operation['boot_id'] != boot_id()) or active not in ('active', 'activating'):
         phase = operation.get('phase')
         recover = phase in ('stopping', 'starting', 'observing', 'rolling-back')
-        current = read(STATE / 'current.json') if recover else None
+        current = read(sd / 'current.json') if recover else None
         mark('rolling-back' if current else 'failed')
-        REQUEST.unlink(missing_ok=True)
-        subprocess.run(['docker', 'rm', '-f', source_build.BUILD_NAME], capture_output=True, timeout=30)
-        for directory in STATE.glob('qanda-source-*'):
+        request_path().unlink(missing_ok=True)
+        container_name = source_build.build_container_name(comp) if comp else source_build.BUILD_NAME
+        subprocess.run(['docker', 'rm', '-f', container_name], capture_output=True, timeout=30)
+        pattern = f'qanda-source-{comp}-*' if comp else 'qanda-source-*'
+        for directory in source_build.BUILD_ROOT.glob(pattern):
             if directory.is_dir() and not directory.is_symlink():
                 shutil.rmtree(directory)
         if current:
@@ -548,22 +671,40 @@ def main():
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     protected(STATE)
     action = sys.argv[1] if len(sys.argv) >= 2 else ''
-    if action == 'reconcile':
-        reconcile()
-        return
     if action in ('containers', 'logs', 'shell', 'restart'):
         debug(action, sys.argv[2:])
         return
-    if len(sys.argv) != 2:
-        raise ValueError('Expected one deployment action')
+    if action == 'reconcile' and len(sys.argv) == 2:
+        for comp in tuple(FRONTEND_COMPONENTS) if node_role() == 'frontend' else (None,):
+            with component_scope(comp):
+                reconcile()
+        return
+    deployment_actions = ('status', 'release-logs', 'deploy', 'rollback', 'apply')
+    if action in deployment_actions:
+        if len(sys.argv) not in (2, 3):
+            raise ValueError('Expected a deployment action and optional frontend component')
+        comp = resolve_component(sys.argv[2] if len(sys.argv) == 3 else None)
+    else:
+        if len(sys.argv) != 2:
+            raise ValueError('Expected one deployment action')
+        comp = None
+    with component_scope(comp):
+        _main(action)
+
+
+def _main(action):
+    comp = active_component()
+    sd = ensure_state_dir()
+    req_path = request_path()
+    unit = unit_name()
     if action in ('status', 'release-logs'):
         reconcile()
         if action == 'release-logs':
             query = json.loads(sys.stdin.buffer.readline(4096))
-            operation = read(STATE / 'operation.json', {})
+            operation = read(sd / 'operation.json', {})
             if set(query) != {'operation_id', 'offset'} or query['operation_id'] != operation.get('operation_id') or type(query['offset']) is not int or query['offset'] < 0:
                 raise ValueError('Invalid release log cursor')
-            path = STATE / 'release.log'
+            path = sd / 'release.log'
             with path.open('rb') as log:
                 data = log.read().decode(errors='replace')
                 # Emit complete lines so a credential cannot straddle polling chunks.
@@ -571,7 +712,8 @@ def main():
                 end = min(len(data), query['offset'] + 65536)
                 print(json.dumps({'offset': end, 'text': data[query['offset']:end]}))
             return
-        print(json.dumps({'source_build_protocol': 1, 'mcp_release_protocol': 1, 'role': node_role(), 'operation': read(STATE / 'operation.json'), 'current': read(STATE / 'current.json')}))
+        print(json.dumps({'source_build_protocol': 1, 'mcp_release_protocol': 1, 'role': node_role(),
+                          'component': comp, 'operation': read(sd / 'operation.json'), 'current': read(sd / 'current.json')}))
         return
     if action == 'tailnet-run':
         if node_role() == 'combined':
@@ -591,29 +733,29 @@ def main():
         command, env = public_gateway_command()
         os.execvpe(command[0], [*command, 'up', '--no-build', '--pull', 'never', '--remove-orphans',
                               '--abort-on-container-exit', '--exit-code-from', 'gateway'], env)
-    with open(STATE / 'lock', 'w') as lock:
+    with open(sd / 'lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if action == 'apply':
-            request = read(REQUEST)
-            REQUEST.unlink()
+            request = read(req_path)
+            req_path.unlink()
             try:
                 if request['action'] == 'deploy':
                     request['release'] = source_build.build(request, mark)
                     request['release']['operation_id'] = request['operation_id']
                 apply(request)
             except Exception as error:
-                with (STATE / 'release.log').open('a') as log:
+                with (sd / 'release.log').open('a') as log:
                     log.write(source_build.redact(str(error)) + '\n')
                 raise
             finally:
-                (REQUEST).unlink(missing_ok=True)
-                if read(STATE / 'operation.json', {}).get('phase') not in ('complete', 'failed', 'rolled-back'):
+                req_path.unlink(missing_ok=True)
+                if read(sd / 'operation.json', {}).get('phase') not in ('complete', 'failed', 'rolled-back'):
                     mark('failed')
             return
         reconcile(locked=True)
         if action not in ('deploy', 'rollback'):
             raise ValueError('Expected deploy, rollback or status')
-        if read(STATE / 'operation.json', {}).get('phase') not in (None, 'complete', 'rolled-back', 'failed'):
+        if read(sd / 'operation.json', {}).get('phase') not in (None, 'complete', 'rolled-back', 'failed'):
             raise RuntimeError('An operation is already active')
         previous_handler = signal.signal(signal.SIGALRM, input_timed_out)
         signal.alarm(INPUT_TIMEOUT_SECONDS)
@@ -621,31 +763,36 @@ def main():
             request = json.loads(sys.stdin.buffer.readline(16385))
             validate_source_request(request, action)
             for name in ('current.json', 'previous.json'):
-                prior = read(STATE / name)
+                prior = read(sd / name)
                 if prior:
                     validate_release(prior)
                     ensure_local_images(prior)
-            release = {'revision': request['revision']} if action == 'deploy' else validate_release(read(STATE / 'previous.json'))
-            preflight(first=not (STATE / 'current.json').exists())
+            release = {'revision': request['revision']} if action == 'deploy' else validate_release(read(sd / 'previous.json'))
+            preflight(first=not (sd / 'current.json').exists())
             if sys.stdin.buffer.read(1):
                 raise ValueError('Unexpected request body')
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, previous_handler)
-        atomic(REQUEST, {**request, 'action': action, 'release': release})
+        queued = {**request, 'action': action, 'release': release}
+        if comp:
+            queued['component'] = comp
+        atomic(req_path, queued)
         operation = {'phase': 'queued', 'revision': release['revision'], 'action': action}
         operation.update(operation_id=request['operation_id'], boot_id=boot_id())
-        log = STATE / 'release.log'
+        log = sd / 'release.log'
         log.write_text('Release queued\n')
         log.chmod(0o600)
-        atomic(STATE / 'operation.json', operation)
+        atomic(sd / 'operation.json', operation)
+        reconcile_arg = f' reconcile {comp}' if comp else ' reconcile'
+        apply_args = ['apply', comp] if comp else ['apply']
         try:
-            run('systemd-run', '--unit=qanda-release', '--collect', '--property=RuntimeMaxSec=3600',
+            run('systemd-run', '--unit=' + unit, '--collect', '--property=RuntimeMaxSec=3600',
                 '--property=TimeoutStopSec=30', '--property=KillMode=control-group',
-                '--property=ExecStopPost=/usr/local/sbin/qanda-deployctl reconcile',
-                '/usr/local/sbin/qanda-deployctl', 'apply')
+                '--property=ExecStopPost=/usr/local/sbin/qanda-deployctl' + reconcile_arg,
+                '/usr/local/sbin/qanda-deployctl', *apply_args)
         except Exception:
-            REQUEST.unlink(missing_ok=True)
+            req_path.unlink(missing_ok=True)
             mark('failed')
             raise
         print('Release queued; poll status')
@@ -655,8 +802,9 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as error:
-        if isinstance(error, subprocess.CalledProcessError) and STATE.exists():
-            path = STATE / 'diagnostic.txt'
+        sd = state_dir()
+        if isinstance(error, subprocess.CalledProcessError) and sd.exists():
+            path = sd / 'diagnostic.txt'
             path.write_text(error.stderr or 'Command failed without diagnostic output')
             path.chmod(0o600)
         print(f'qanda-deployctl: {error_message(error)}', file=sys.stderr)

@@ -17,9 +17,9 @@
 
 | 目录 | 内容 |
 | --- | --- |
-| `apps/web` | React 网页答题端 |
+| `apps/web` | React 网页答题端（生产入口 `https://qanda.zhoust.cn/`，Actions 工作流 **Deploy web**） |
 | `apps/miniapp` | 微信原生小程序 |
-| `apps/admin` | React 管理端 |
+| `apps/admin` | React 管理端（生产入口 `https://qanda.zhoust.cn/admin/`，Actions 工作流 **Deploy admin**） |
 | `apps/api` | Kotlin API、worker、monitor、数据库及接口合同 |
 | `packages/content-format` | 共享 Markdown 与代码内容处理 |
 | `docs` | 产品及工程规范 |
