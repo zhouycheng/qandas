@@ -37,7 +37,8 @@ class PracticeSelections(private val sql: PracticeQueries,private val cache: Con
 
     private fun pool(scope: ScopeInput,banks: List<BankReference>): CachedEligibilityPool? {
         if(!cache.isEnabled() || scope.selectionKind!="NORMAL" || scope.collectionChip!="all" || banks.size!=1 || scope.chapterIds.isNotEmpty() || scope.questionIds.isNotEmpty()) return null
-        val bank=banks.single();val key="${bank.id}:${bank.contentVersion}"
+        // Do not reuse pre-upgrade pools ordered only by question creation time.
+        val bank=banks.single();val key="v2:${bank.id}:${bank.contentVersion}"
         synchronized(local) { local[key] }?.let {
             meters.counter("qanda.content.cache.requests","cache","practice-groups-memory","result","hit").increment();return it
         }

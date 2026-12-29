@@ -261,10 +261,12 @@ class PracticeService(private val rows: PracticeSessionMapper,private val result
         val submittedAt=input.submittedAt ?: invalid("/submittedAt")
         if(submittedAt < Instant.parse("1900-01-01T00:00:00Z") || submittedAt >= Instant.parse("2201-01-01T00:00:00Z")) invalid("/submittedAt")
         val items=sql.items(id)
+        if(input.currentIndex !in items.indices) invalid("/currentIndex")
         val shapes=sql.shapes(id,items.map { it.id!! }).associateBy { it.itemId }
         clientResults.apply(items,input,row.feedback,shapes)
         val result=clientResults.result(id,items,input,shapes)
         results.insert(result)
+        row.currentIndex=input.currentIndex
         row.status="SUBMITTED";row.submittedAt=submittedAt;row.updatedAt=clock.instant();row.durationSeconds=input.durationSeconds;row.autoAddWrongBook=input.autoAddWrongBook;row.version++
         row.acknowledgedSequence=input.clientSequence
         rows.updateById(row);ownership.save(id,writeState(row));activity.record(actor.id)

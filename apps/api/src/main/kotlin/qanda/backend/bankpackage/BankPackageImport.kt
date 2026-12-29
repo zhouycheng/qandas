@@ -39,26 +39,29 @@ class BankPackageImport(private val json: ObjectMapper,private val content: Cont
             BankArchive(path,json).use { archive ->
                 val doc=archive.read()
                 val existingChapters=content.chapters(actor,bank)
+                val chaptersByName = existingChapters.groupBy { it.name }
+                val existingIds = existingChapters.map { it.id }.toSet()
                 val chapters=mutableMapOf<String,UUID>()
-                val newChapters=mutableListOf<String>()
+                val newChapters = linkedMapOf<String, String>()
                 doc["chapters"].forEach { chapter ->
                     val key=chapter.path("id").asText()
                     val label=name(chapter.path("name").asText(),60)
-                    if (key.isBlank() || key in chapters) invalid("/chapters/id")
-                    val matches=existingChapters.filter { it.name==label }
+                    if (key.isBlank() || key in chapters || key in newChapters) invalid("/chapters/id")
+                    val matches=chaptersByName[label].orEmpty()
                     val explicit=request.chapterMap[key]
-                    chapters[key]=when {
-                        explicit!=null -> existingChapters.singleOrNull { it.id==explicit }?.id ?: invalid("/chapterMap")
-                        matches.size==1 -> matches.single().id
+                    when {
+                        explicit!=null -> chapters[key] = explicit.takeIf { it in existingIds } ?: invalid("/chapterMap")
+                        matches.size==1 -> chapters[key] = matches.single().id
                         matches.size>1 -> invalid("/chapters/$key",message="章节「$label」有多个匹配项，请选择章节 [chapter:$key]")
-                        else -> {
-                            newChapters.add(label)
-                            if(commit) content.saveChapter(actor,bank,null,ChapterInput(label,(existingChapters.maxOfOrNull { it.sortOrder } ?: -1)+newChapters.size)).id
-                            else UUID.randomUUID()
-                        }
+                        else -> newChapters[key] = label
                     }
                 }
                 if (!chapters.keys.containsAll(request.chapterMap.keys)) invalid("/chapterMap")
+                if (commit) chapters.putAll(content.appendChapters(actor, bank, newChapters))
+                else {
+                    requireChapterCapacity(existingChapters.size, newChapters.size)
+                    newChapters.keys.forEach { chapters[it] = UUID.randomUUID() }
+                }
                 val images=mutableMapOf<String,UUID>()
                 doc["assets"].forEach { image ->
                     val key=image.path("id").asText()
@@ -148,7 +151,7 @@ class BankPackageImport(private val json: ObjectMapper,private val content: Cont
                 if(commit && target.publicationStatus=="PUBLISHED" && content.publicationChecks(actor,bank).any { !it.passed })
                     invalid("/publication",message="导入后题库无法通过发布检查")
                 if(!commit) jdbc.update("UPDATE bank_package_upload SET preview_hash=? WHERE id=?",previewHash,request.uploadId)
-                PackageResult(digest,if(commit) content.bank(actor,bank).contentVersion else target.contentVersion,changes,newChapters)
+                PackageResult(digest,if(commit) content.bank(actor,bank).contentVersion else target.contentVersion,changes,newChapters.values.toList())
             }
         }
     }

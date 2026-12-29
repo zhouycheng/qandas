@@ -9,16 +9,24 @@
   <insert id="addCategory">INSERT INTO subject_category(id,subject_id,college_id,major_id,grade) VALUES(gen_random_uuid(),#{id},#{row.collegeId},#{row.majorId},#{row.grade})</insert>
   <select id="lockCollege" resultType="qanda.backend.catalog.College">SELECT * FROM college WHERE id=#{id} FOR UPDATE</select>
   <select id="lockMajor" resultType="qanda.backend.catalog.Major">SELECT * FROM major WHERE id=#{id} FOR UPDATE</select>
-  <select id="lockSubject" resultType="qanda.backend.catalog.Subject">SELECT * FROM subject WHERE id=#{id} FOR UPDATE</select>
-  <sql id="published">s.status='ACTIVE' AND subject_matches_category(s.id,#{filter.collegeId},#{filter.majorId},#{filter.grade}) AND EXISTS(SELECT 1 FROM question_bank b WHERE b.subject_id=s.id AND b.id IN (SELECT id FROM visible_question_bank))</sql>
-  <sql id="filter"><where><if test="keyword != null">s.name ILIKE '%'||#{keyword}||'%' </if><if test="publicOnly">AND <include refid="published"/> </if></where></sql>
+  <select id="lockSubject" resultType="qanda.backend.catalog.Subject">SELECT * FROM subject WHERE id=#{id} AND deleted_at IS NULL FOR UPDATE</select>
+  <update id="markSubjectDeleted">
+    UPDATE subject SET deleted_at=now(),updated_at=now(),version=version+1 WHERE id=#{id} AND deleted_at IS NULL AND status='INACTIVE'
+  </update>
+  <sql id="published">s.status='ACTIVE' AND EXISTS(SELECT 1 FROM question_bank b WHERE b.subject_id=s.id AND b.id IN (SELECT id FROM visible_question_bank))</sql>
+  <sql id="matchesCategory">subject_matches_category(s.id,#{filter.collegeId},#{filter.majorId},#{filter.grade})</sql>
+  <sql id="filter"><where>s.deleted_at IS NULL <if test="keyword != null">AND s.name ILIKE '%'||#{keyword}||'%' </if><if test="publicOnly">AND <include refid="published"/> AND <include refid="matchesCategory"/> </if></where></sql>
   <select id="subjects" resultType="qanda.backend.catalog.Subject">SELECT s.* FROM subject s <include refid="filter"/> ORDER BY s.name,s.id LIMIT #{limit} OFFSET #{offset}</select>
   <select id="subjectCount" resultType="long">SELECT count(*) FROM subject s <include refid="filter"/></select>
-  <select id="publishedSubject" resultType="qanda.backend.catalog.Subject">SELECT s.* FROM subject s WHERE s.id=#{id} AND <include refid="published"/></select>
+  <select id="publishedSubject" resultType="qanda.backend.catalog.Subject">
+    SELECT s.* FROM subject s WHERE s.id=#{id} AND s.deleted_at IS NULL AND <include refid="published"/>
+    <!-- A direct public link without filters is independent of catalog discovery. -->
+    <if test="filter.collegeId != null or filter.majorId != null or filter.grade != null">AND <include refid="matchesCategory"/></if>
+  </select>
   <select id="subjectListFacts" resultType="qanda.backend.catalog.SubjectListFacts">
     <include refid="qanda.backend.learning.api.ReadContracts.wrongFacts"/>
     SELECT s.id subject_id,count(DISTINCT b.id) FILTER(WHERE q.id IS NOT NULL) bank_count,count(q.id) question_count,
-      count(f.question_id) answered_count,count(f.question_id) FILTER(WHERE f.judgment='CORRECT') correct_count,count(f.question_id) FILTER(WHERE f.judgment='WRONG') wrong_count,count(f.question_id) FILTER(WHERE f.judgment='WRONG' AND EXISTS(SELECT 1 FROM totals t WHERE t.question_id=f.question_id AND t.wrong_count>0)) wrong_book_count
+      count(f.question_id) answered_count,count(f.question_id) FILTER(WHERE f.judgment='CORRECT') correct_count,count(f.question_id) FILTER(WHERE f.judgment='WRONG') wrong_count,count(f.question_id) FILTER(WHERE EXISTS(SELECT 1 FROM totals t WHERE t.question_id=f.question_id AND t.wrong_count>0)) wrong_book_count
     FROM subject s LEFT JOIN question_bank b ON b.subject_id=s.id AND b.id IN (SELECT id FROM visible_question_bank)
     LEFT JOIN active_question q ON q.bank_id=b.id AND NOT q.is_group LEFT JOIN facts f ON f.question_id=q.id AND f.rn=1
     WHERE s.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach> GROUP BY s.id

@@ -6,7 +6,7 @@ import qanda.backend.catalog.*
 import qanda.backend.content.BankView
 import qanda.backend.content.ContentService
 import qanda.backend.content.api.ContentLibrary
-import qanda.backend.identity.IdentityService
+import qanda.backend.catalog.api.CatalogDirectory
 import qanda.backend.platform.http.*
 import qanda.backend.platform.security.Actor
 import java.time.Instant
@@ -19,15 +19,16 @@ data class FavoriteView(val questionId: UUID,val questionBankId: UUID,val stem: 
 
 @Service
 @Transactional
-class DiscoveryService(private val sql: DiscoveryMapper,private val catalog: CatalogService,private val identity: IdentityService,private val content: ContentService) {
-    fun clearFavorites(userId: UUID) = ClearFavoritesResult(sql.clearFavorites(userId))
+class DiscoveryService(private val sql: DiscoveryMapper,private val catalog: CatalogService,private val directory: CatalogDirectory,private val content: ContentService) {
+    fun clearFavorites(userId: UUID, subjectId: UUID? = null) = ClearFavoritesResult(sql.clearFavorites(userId, subjectId))
     fun favorite(actor: Actor,id: UUID,enabled: Boolean): MutationResult {
         if(enabled) content.question(actor,id)
         if(enabled) sql.favorite(actor.id,id) else sql.unfavorite(actor.id,id)
         return MutationResult(id,1)
     }
-    fun recommendations(actor: Actor,p: PageSpec): Page<Recommendation> {
-        val ids=sql.recommendedSubjects(actor.id,p.offset,p.pageSize)
+    fun recommendations(actor: Actor,p: PageSpec,filter: CategoryFilter): Page<Recommendation> {
+        filter.validate(directory)
+        val ids=sql.recommendedSubjects(filter,p.offset,p.pageSize)
         val subjects=catalog.subjectsByIds(ids).associateBy { it.id }
         val selected=if(ids.isEmpty()) emptyList() else sql.recommendationBanks(actor.id,ids)
         val banks=content.bankViewsByIds(selected.map { it.bankId!! }).associateBy { it.id }
@@ -39,6 +40,6 @@ class DiscoveryService(private val sql: DiscoveryMapper,private val catalog: Cat
                 RecommendedBank(bank,reasons)
             })
         }
-        return Page(items,sql.recommendedCount(actor.id),p.page,p.pageSize)
+        return Page(items,sql.recommendedCount(filter),p.page,p.pageSize)
     }
 }

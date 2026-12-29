@@ -4,8 +4,12 @@
   <update id="clearWrongBook">
     UPDATE practice_item i SET wrong_book_cleared=true FROM practice_session s
     WHERE s.id=i.session_id AND s.user_id=#{userId} AND NOT i.wrong_book_cleared
-      AND ((s.status='SUBMITTED' AND (i.outcome IN ('WRONG','CORRECT') OR i.self_assessment IS NOT NULL))
-        OR (s.feedback='IMMEDIATE' AND i.confirmed AND i.outcome IN ('WRONG','CORRECT')))
+      AND ((i.outcome IN ('WRONG','CORRECT') AND (s.status='SUBMITTED' OR (s.feedback='IMMEDIATE' AND i.confirmed)))
+        <!-- Older clients explicitly include subjective review in the global clear action. -->
+        <if test="subjectId == null">OR (s.status='SUBMITTED' AND i.self_assessment IS NOT NULL)</if>)
+      <if test="subjectId != null">
+        AND i.question_id IN (SELECT q.id FROM question q JOIN question_bank b ON b.id=q.bank_id WHERE b.subject_id=#{subjectId})
+      </if>
   </update>
   <select id="includedSessions" resultType="java.util.UUID">SELECT s.id FROM practice_session s WHERE s.user_id=#{f.userId} AND s.status='SUBMITTED' AND s.submitted_at &gt;=#{f.start} AND s.submitted_at &lt;#{f.end} AND s.id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach></select>
   <select id="pendingSessions" resultType="qanda.backend.learning.PendingSessionRow">SELECT id,submitted_at FROM practice_session WHERE user_id=#{userId} AND status='SUBMITTED' AND id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach></select>

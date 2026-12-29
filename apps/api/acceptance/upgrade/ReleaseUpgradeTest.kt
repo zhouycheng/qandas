@@ -99,10 +99,23 @@ class ReleaseUpgradeTest : PostgresFixture() {
         migrate();migrate()
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM subject_category WHERE subject_id=?",Int::class.java,bank.subject))
         for(id in listOf(bank.bank,sibling)) assertTrue(jdbc.queryForObject("SELECT bank_matches_category(?,NULL,NULL,3)",Boolean::class.java,id)!!)
+        // Rehearse an installation with 004 already applied and an existing scoped course.
+        jdbc.update("INSERT INTO subject_category(id,subject_id,grade) VALUES(gen_random_uuid(),?,4)",bank.subject)
+        jdbc.execute("""CREATE OR REPLACE FUNCTION subject_matches_category(subject_key uuid, selected_college uuid, selected_major uuid, selected_grade integer)
+            RETURNS boolean LANGUAGE sql STABLE AS 'SELECT selected_grade IS NULL OR selected_grade=4'""")
+        jdbc.update("DELETE FROM schema_migration WHERE id='008-subject-category-match'")
+        migrate();migrate()
+        for(id in listOf(bank.bank,sibling)) {
+            assertFalse(jdbc.queryForObject("SELECT bank_matches_category(?,NULL,NULL,NULL)",Boolean::class.java,id)!!)
+            assertTrue(jdbc.queryForObject("SELECT bank_matches_category(?,NULL,NULL,4)",Boolean::class.java,id)!!)
+        }
+        assertNull(jdbc.queryForObject("SELECT display_order FROM question_bank WHERE id=?",Int::class.javaObjectType,bank.bank))
+        assertNull(jdbc.queryForObject("SELECT deleted_at FROM subject WHERE id=?",java.sql.Timestamp::class.java,bank.subject))
+        assertTrue(jdbc.queryForObject("SELECT to_regclass('subject_live_name_idx') IS NOT NULL",Boolean::class.java)!!)
         assertEquals(preserved,jdbc.queryForObject("SELECT portable_id FROM question WHERE id=?",UUID::class.java,group))
         assertEquals(
             listOf("001-legacy-baseline","002-compatibility-observation","003-bank-deletion","004-subject-category","005-markdown-document",
-                "006-wrong-book-clear","007-default-preset-all"),
+                "006-wrong-book-clear","007-default-preset-all","008-subject-category-match","009-subject-workbench"),
             jdbc.queryForList("SELECT id FROM schema_migration ORDER BY id",String::class.java)
         )
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM practice_item WHERE wrong_book_cleared IS NOT FALSE",Int::class.java))

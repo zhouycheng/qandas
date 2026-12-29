@@ -34,6 +34,7 @@ class CollectionRow {
 }
 class CollectionSummaryRow {
     var availablePracticedCount: Long=0
+    var lastCorrectCount: Long=0
     var availableCount: Long=0;var availableRepeatCount: Long=0;var availableRecentCount: Long=0
     var subjective: Boolean=false;var aggregate: Boolean=false
     var subjectId: UUID?=null;var subjectName: String="";var questionBankId: UUID?=null;var questionBankName: String=""
@@ -43,12 +44,13 @@ class CollectionSummaryRow {
 class CollectionFacet {
     var practicedCount: Long=0
     var availablePracticedCount: Long=0
+    var lastCorrectCount: Long=0
     var availableCount: Long=0;var availableRepeatCount: Long=0;var availableRecentCount: Long=0
     var subjectId: UUID?=null;var subjectName: String="";var questionBankId: UUID?=null;var questionBankName: String="";var count: Long=0
 }
 data class CollectionSummaryView(val total: Long,val repeatCount: Long,val recentCount: Long,val practicedCount: Long,
     val pendingCount: Long,val rightCount: Long,val wrongCount: Long,val facets: List<CollectionFacet>,val subjectiveCount: Long=0,val subjectiveFacets: List<CollectionFacet> = emptyList())
-data class CollectionFilter(val kind: String,val status: String="UNMASTERED",val subjectId: UUID?=null,val bankId: UUID?=null,
+data class CollectionFilter(val kind: String,val status: String="ALL",val subjectId: UUID?=null,val bankId: UUID?=null,
     val chip: String="all",val sort: String="recent",val since: Instant)
 @Mapper interface LearningReadMapper {
     fun overview(@Param("userId") userId: UUID): OverviewRow
@@ -75,11 +77,11 @@ class LearningReadService(private val sql: LearningReadMapper,private val clock:
             r.objectiveAnsweredCount,r.objectiveCorrectCount,if(r.objectiveAnsweredCount==0L) null else r.objectiveCorrectCount.toDouble()/r.objectiveAnsweredCount,
             r.selfRatedCount,r.selfRatedCorrectCount,r.selfRatedWrongCount,if(pendingSessionIds.isEmpty()) emptyList() else sql.includedSessions(userId,pendingSessionIds),if(pendingQuestionIds.isEmpty()) emptyList() else sql.pendingFacts(userId,pendingQuestionIds.distinct()),if(pendingAssessmentItemIds.isEmpty()) emptyList() else sql.assessmentFacts(userId,pendingAssessmentItemIds.distinct()),if(pendingItemIds.isEmpty() || pendingQuestionIds.isEmpty()) emptyList() else sql.pendingCollectionFacts(userId,pendingQuestionIds.distinct()),if(pendingItemIds.isEmpty()) emptyList() else sql.includedItems(userId,pendingItemIds))
     }
-    private fun filter(kind: String,status: String="UNMASTERED",subjectId: UUID?=null,bankId: UUID?=null,chip: String="all",sort: String="recent"): CollectionFilter {
+    private fun filter(kind: String,status: String="ALL",subjectId: UUID?=null,bankId: UUID?=null,chip: String="all",sort: String="recent"): CollectionFilter {
         if(kind !in setOf("WRONG","FAVORITE")) invalid("/kind")
         if(status !in setOf("ALL","UNMASTERED","MASTERED")) invalid("/status")
         if(chip !in if(kind=="WRONG") setOf("all","repeat","recent","subjective") else setOf("all","pending","practiced")) invalid("/chip")
-        if(chip=="subjective" && status!="UNMASTERED") invalid("/status")
+        if(chip=="subjective" && status=="MASTERED") invalid("/status")
         if(sort !in if(kind=="WRONG") setOf("urgent","recent") else setOf("recent","old")) invalid("/sort")
         return CollectionFilter(kind,status,subjectId,bankId,chip,sort,clock.instant().minusSeconds(7*86400))
     }
@@ -88,7 +90,7 @@ class LearningReadService(private val sql: LearningReadMapper,private val clock:
         val r=rows.firstOrNull { it.aggregate && !it.subjective } ?: CollectionSummaryRow()
         fun facets(subjective: Boolean)=rows.filter { !it.aggregate && it.subjective==subjective }.map { row ->
             CollectionFacet().apply { subjectId=row.subjectId;subjectName=row.subjectName;questionBankId=row.questionBankId;questionBankName=row.questionBankName;count=row.total
-                practicedCount=row.practicedCount;availablePracticedCount=row.availablePracticedCount
+                lastCorrectCount=row.lastCorrectCount;practicedCount=row.practicedCount;availablePracticedCount=row.availablePracticedCount
                 availableCount=row.availableCount;availableRepeatCount=row.availableRepeatCount;availableRecentCount=row.availableRecentCount
             }
         }

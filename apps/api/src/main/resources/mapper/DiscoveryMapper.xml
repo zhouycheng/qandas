@@ -2,14 +2,19 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="qanda.backend.discovery.DiscoveryMapper">
   <insert id="favorite">INSERT INTO user_favorite(user_id,question_id) VALUES(#{userId},#{questionId}) ON CONFLICT DO NOTHING</insert>
-  <delete id="clearFavorites">DELETE FROM user_favorite WHERE user_id=#{userId}</delete>
+  <delete id="clearFavorites">
+    DELETE FROM user_favorite WHERE user_id=#{userId}
+    <if test="subjectId != null">
+      AND question_id IN (SELECT q.id FROM question q JOIN question_bank b ON b.id=q.bank_id WHERE b.subject_id=#{subjectId})
+    </if>
+  </delete>
   <delete id="unfavorite">DELETE FROM user_favorite WHERE user_id=#{userId} AND question_id=#{questionId}</delete>
   <sql id="matchingBank">b.id IN (SELECT id FROM visible_question_bank)</sql>
-  <sql id="recommendSubject">FROM subject s WHERE s.status='ACTIVE' AND EXISTS(SELECT 1 FROM question_bank b WHERE b.subject_id=s.id AND <include refid="matchingBank"/>)</sql>
+  <sql id="recommendSubject">FROM subject s WHERE s.status='ACTIVE' AND subject_matches_category(s.id,#{filter.collegeId},#{filter.majorId},#{filter.grade}) AND EXISTS(SELECT 1 FROM question_bank b WHERE b.subject_id=s.id AND <include refid="matchingBank"/>)</sql>
   <select id="recommendedSubjects" resultType="java.util.UUID">SELECT s.id <include refid="recommendSubject"/> ORDER BY s.name,s.id LIMIT #{limit} OFFSET #{offset}</select>
   <select id="recommendedCount" resultType="long">SELECT count(*) <include refid="recommendSubject"/></select>
   <select id="recommendationBanks" resultType="qanda.backend.discovery.RecommendedBankRow">
-    SELECT subject_id,id bank_id FROM (SELECT b.*,row_number() OVER(PARTITION BY b.subject_id ORDER BY b.name,b.id) position
+    SELECT subject_id,id bank_id FROM (SELECT b.*,row_number() OVER(PARTITION BY b.subject_id ORDER BY b.display_order NULLS LAST,b.updated_at DESC,b.id) position
       FROM question_bank b WHERE b.subject_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
       AND <include refid="matchingBank"/>) ranked WHERE position &lt;= 100 ORDER BY subject_id,position
   </select>

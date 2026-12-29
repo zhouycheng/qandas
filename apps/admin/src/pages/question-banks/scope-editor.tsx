@@ -32,7 +32,7 @@ export function ScopeEditor({ groups, onChange, disabled }: {
   const labels = scopeLabels({ categories }, directory)
   return <div className="bw-scope-editor">
     <h3>显示范围</h3>
-      <p className="muted">学生可按学院、专业和年级筛选科目。每组内同时匹配，多组取并集。留空表示通用。</p>
+      <p className="muted">不设置分类时，所有学生都能在题库中看到这门课。设置后，学生需选中同一组内的所有限定条件。多组满足一组即可，年级可匹配其中任意一个。</p>
       {groups.map((group, index) => <div className="bw-scope-group" key={group.id}>
         <div className="bw-scope-group-heading"><span>分类 {index + 1}</span><Button aria-label={`移除分类 ${index + 1}`} type="text" status="danger" icon={<IconDelete />} disabled={disabled} onClick={() => onChange(groups.filter((g) => g.id !== group.id))} /></div>
         <DirectorySelectors value={group} multipleGrades prefix={`分类${index + 1}`} disabled={disabled} onChange={(next) => onChange(groups.map((g) => g.id === group.id ? next : g))} />

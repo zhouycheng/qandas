@@ -7,6 +7,62 @@ import java.util.UUID
 import java.io.ByteArrayOutputStream
 
 class ExcelPostgresTest: PostgresFixture() {
+    @Test fun `Excel 追加多章越过序号上限时保留章节映射与文件顺序`() {
+        val f = fixture()
+        val path = "/admin/question-banks/${f.bank}"
+        val last = id(call("POST", "$path/chapters", mapOf("name" to "后章", "sortOrder" to 9999)))
+        val first = id(call("POST", "$path/chapters", mapOf("name" to "前章", "sortOrder" to 5)))
+        val before = call("GET", "$path/chapters")
+        val file = UUID.randomUUID()
+        val doc = json.readTree("""{
+          "fileId":"$file","subject":"课程","bank":{"name":"追加"},
+          "chapters":[{"id":"z","name":"新增一"},{"id":"old","name":"复用后章"},{"id":"a","name":"新增二"}],
+          "questions":[
+            {"id":"q1","chapterId":"a","type":"TRUE_FALSE","stem":"第二题","correctValue":false,"explanation":"解析"},
+            {"id":"q2","chapterId":"old","type":"TRUE_FALSE","stem":"旧章题","correctValue":true,"explanation":"解析"},
+            {"id":"q3","chapterId":"z","type":"TRUE_FALSE","stem":"第一题","correctValue":true,"explanation":"解析"}
+          ]
+        }""")
+        val version = call("GET", path)["contentVersion"].asLong()
+        fun options(expected: Long) = """{"targets":{"$file":{"bankId":"${f.bank}","expectedContentVersion":$expected,"chapterMap":{"old":"$last"}}}}"""
+        val preview = upload("banks", "preview", doc, options(version))
+        assertTrue(preview.second["valid"].asBoolean(), preview.second.toString())
+        assertEquals(409, upload("banks", "imports", doc, options(version - 1)).first)
+        assertEquals(before, call("GET", "$path/chapters"))
+        val result = upload("banks", "imports", doc, options(version))
+        assertEquals(200, result.first, result.second.toString())
+        assertEquals(result, upload("banks", "imports", doc, options(version)))
+        val after = call("GET", "$path/chapters")
+        assertEquals(listOf(first, last), after.take(2).map { id(it) })
+        assertEquals(listOf("前章", "后章", "新增一", "新增二"), after.map { it["name"].asText() })
+        assertEquals(listOf(0, 1, 2, 3), after.map { it["sortOrder"].asInt() })
+        assertEquals(listOf(2, 2, 1, 1), after.map { it["version"].asInt() })
+        val questions = call("GET", "$path/questions?pageSize=3")["items"]
+        assertEquals(listOf("旧章题", "第一题", "第二题"), questions.map { it["stem"].asText() })
+        assertEquals(after.drop(1).map { it["id"] }, questions.map { it["chapterId"] })
+    }
+
+    @Test fun `Excel 同库多文件预览累计检查可追加数量且序号 10000 可用`() {
+        val bank = fixture().bank
+        val path = "/admin/question-banks/$bank"
+        jdbc.update("""INSERT INTO chapter(id,bank_id,name,sort_order)
+            SELECT gen_random_uuid(),?,'章节' || n,n FROM generate_series(0,9999) n""", bank)
+        fun book() = json.readTree("""{"fileId":"${UUID.randomUUID()}","subject":"课程","bank":{"name":"追加"},
+            "chapters":[{"id":"c","name":"新增章节"}],
+            "questions":[{"id":"q","chapterId":"c","type":"TRUE_FALSE","stem":"判断题","correctValue":true,"explanation":"解析"}]}""")
+        val batch = json.createArrayNode().add(book()).add(book())
+        val version = call("GET", path)["contentVersion"].asLong()
+        val targets = batch.associate { it["fileId"].asText() to mapOf("bankId" to bank, "expectedContentVersion" to version) }
+        val options = json.writeValueAsString(mapOf("targets" to targets))
+        val preview = upload("banks", "preview", batch, options)
+        assertFalse(preview.second["valid"].asBoolean())
+        assertTrue(preview.second["issues"].any { it["message"].asText().contains("章节数量") })
+        assertEquals(422, upload("banks", "imports", batch, options).first)
+        assertEquals(version, call("GET", path)["contentVersion"].asLong())
+        assertEquals(200, upload("banks", "imports", batch[0], options).first)
+        assertEquals(10000, jdbc.queryForObject("SELECT sort_order FROM chapter WHERE bank_id=? AND name='新增章节'", Int::class.java, bank)!!)
+    }
+
     @Test fun `reading workbook supports every child type through preview import and export`() {
         val doc=json.readTree("""{"fileId":"${UUID.randomUUID()}","subject":"阅读课程${UUID.randomUUID()}","bank":{"name":"阅读题库"},"chapters":[],"questions":[{"id":"reading","type":"READING","stem":"阅读题组","passage":"完整材料","subQuestions":[{"id":"single","type":"SINGLE_CHOICE","stem":"单选","options":[{"key":"A","content":"甲"},{"key":"B","content":"乙"}],"correctAnswer":["A"]},{"id":"multiple","type":"MULTIPLE_CHOICE","stem":"多选","options":[{"key":"A","content":"甲"},{"key":"B","content":"乙"},{"key":"C","content":"丙"}],"correctAnswer":["A","C"]},{"id":"judge","type":"TRUE_FALSE","stem":"判断","correctValue":false},{"id":"blank","type":"FILL_BLANK","stem":"填入 {{1}}","blanks":[{"answers":["1","一"]}],"blankMatch":{"ignoreCase":false,"trimWhitespace":true}},{"id":"short","type":"SHORT_ANSWER","stem":"简答","referenceAnswer":"参考","scoringPoints":["要点"]}]}]}""")
         val long="长".repeat(40000)

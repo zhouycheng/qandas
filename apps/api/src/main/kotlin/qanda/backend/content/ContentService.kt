@@ -13,6 +13,12 @@ import java.util.UUID
 import qanda.backend.platform.queries.BankProgressView
 import com.fasterxml.jackson.databind.ObjectMapper
 
+private const val MAX_CHAPTER_ORDER = 10_000
+
+internal fun requireChapterCapacity(existing: Int, additional: Int) {
+    if (existing + additional > MAX_CHAPTER_ORDER + 1) invalid("/chapters", message = "章节数量已达上限，无法追加本批章节")
+}
+
 @Service
 @Transactional
 class ContentService(private val banks: QuestionBankMapper,private val chapters: ChapterMapper,private val questions: QuestionMapper,
@@ -38,13 +44,13 @@ class ContentService(private val banks: QuestionBankMapper,private val chapters:
                 userId?.let { BankProgressView(f.answeredCount,f.correctCount,f.wrongCount,f.wrongBookCount) })
         }
     }
-    fun banks(actor: Actor?,subjectId: UUID?,keyword: String?,p: PageSpec,includeProgress: Boolean=false,publicationStatus: String?=null,filter: qanda.backend.catalog.CategoryFilter=qanda.backend.catalog.CategoryFilter(),quality: String?=null): Page<BankView> {
+    fun banks(actor: Actor?,subjectId: UUID?,keyword: String?,p: PageSpec,includeProgress: Boolean=false,publicationStatus: String?=null,filter: qanda.backend.catalog.CategoryFilter=qanda.backend.catalog.CategoryFilter(),quality: String?=null,sort: BankSort?=null): Page<BankView> {
         if(quality!=null && (actor?.kind!="ADMIN" || quality !in setOf("missingExplanation","unassigned","empty"))) invalid("/quality")
         filter.validate(directory)
         if(publicationStatus!=null && publicationStatus !in listOf("DRAFT","PUBLISHED","UNPUBLISHED","ARCHIVED")) invalid("/publicationStatus")
         val publicOnly=actor?.kind!="ADMIN"
         val userId=actor?.takeIf { it.kind=="USER" }?.id
-        return Page(bankViews(sql.banks(subjectId,keyword,publicOnly,p.offset,p.pageSize,userId,publicationStatus,filter,quality),!publicOnly,userId?.takeIf { includeProgress }),sql.bankCount(subjectId,keyword,publicOnly,userId,publicationStatus,filter,quality),p.page,p.pageSize)
+        return Page(bankViews(sql.banks(subjectId,keyword,publicOnly,p.offset,p.pageSize,userId,publicationStatus,filter,quality,sort?.name),!publicOnly,userId?.takeIf { includeProgress }),sql.bankCount(subjectId,keyword,publicOnly,userId,publicationStatus,filter,quality),p.page,p.pageSize)
     }
     fun bank(actor: Actor?,id: UUID)=bankView(access.bank(actor,id),actor?.kind=="ADMIN")
     fun deleteBank(actor: Actor, id: UUID, expectedVersion: Long): MutationResult {
@@ -61,7 +67,10 @@ class ContentService(private val banks: QuestionBankMapper,private val chapters:
     fun saveBank(actor: Actor,id: UUID?,input: BankInput): MutationResult {
         val row=id?.let { access.bank(actor,it,true) } ?: QuestionBank().apply { this.id=UUID.randomUUID();createdBy=actor.id;subjectId=input.subjectId }
         if(id!=null) { requireVersion(input.expectedVersion ?: invalid("/expectedVersion"),row.version);if(row.subjectId!=input.subjectId) invalid("/subjectId","IMMUTABLE_PARENT","题库所属课程不可变更") }
-        if(directory.subject(input.subjectId)==null) invalid("/subjectId")
+        if (id == null) {
+            directory.lockSubject(input.subjectId) ?: invalid("/subjectId")
+            row.displayOrder = sql.nextBankOrder(input.subjectId)
+        } else if (directory.subject(input.subjectId) == null) invalid("/subjectId")
         input.maintainerIds?.let { ids ->
             if(ids.size>100 || ids.distinct().size!=ids.size) invalid("/maintainerIds")
             ids.forEach { if(!accounts.activeAdmin(it)) invalid("/maintainerIds") }
@@ -82,9 +91,24 @@ class ContentService(private val banks: QuestionBankMapper,private val chapters:
                 userId?.let { BankProgressView(facts?.answeredCount ?: 0,facts?.correctCount ?: 0,facts?.wrongCount ?: 0,facts?.wrongBookCount ?: 0) })
         }
     }
+    fun appendChapters(actor: Actor, bankId: UUID, additions: Map<String, String>): Map<String, UUID> {
+        if (additions.isEmpty()) return emptyMap()
+        access.bank(actor, bankId, true)
+        val rows = chapters.selectList(QueryWrapper<Chapter>().select("sort_order").eq("bank_id", bankId))
+        requireChapterCapacity(rows.size, additions.size)
+        val last = rows.maxOfOrNull { it.sortOrder } ?: -1
+        // Both importers have checked the bank version. Compact only if the whole batch would not fit at the end.
+        var next = if (last > MAX_CHAPTER_ORDER - additions.size) {
+            sql.compactChapterOrder(bankId)
+            rows.size
+        } else last + 1
+        return additions.mapValues { (_, label) ->
+            saveChapter(actor, bankId, null, ChapterInput(label, next++)).id
+        }
+    }
     fun saveChapter(actor: Actor,bankId: UUID,id: UUID?,input: ChapterInput): MutationResult {
         access.bank(actor,bankId,true)
-        if(input.sortOrder !in 0..10000) invalid("/sortOrder")
+        if(input.sortOrder !in 0..MAX_CHAPTER_ORDER) invalid("/sortOrder")
         val row=id?.let { chapters.selectById(it) ?: missing() } ?: Chapter().apply { this.id=UUID.randomUUID();this.bankId=bankId }
         if(row.bankId!=bankId) missing()
         if(id!=null) requireVersion(input.expectedVersion ?: invalid("/expectedVersion"),row.version)
@@ -189,11 +213,12 @@ class ContentService(private val banks: QuestionBankMapper,private val chapters:
         if(actor?.kind!="ADMIN" && (row.status!="ACTIVE" || row.readingParentId?.let { questions.selectById(it)?.status!="ACTIVE" }==true)) missing()
         return questionView(row,answers=includeAnswers || actor?.kind=="ADMIN")
     }
-    fun search(actor: Actor?,keyword: String,p: PageSpec,view: String="full"): Page<QuestionView> {
+    fun search(actor: Actor?,keyword: String,p: PageSpec,view: String,filter: qanda.backend.catalog.CategoryFilter): Page<QuestionView> {
         if(actor!=null && actor.kind!="USER") forbidden()
+        filter.validate(directory)
         val query=keyword.trim()
         if(query.isEmpty() || query.length>200 || '\u0000' in query) invalid("/keyword")
-        return Page(listQuestions(sql.search(query,p.offset,p.pageSize,actor?.id),false,view),sql.searchCount(query,actor?.id),p.page,p.pageSize)
+        return Page(listQuestions(sql.search(query,p.offset,p.pageSize,filter),false,view),sql.searchCount(query,filter),p.page,p.pageSize)
     }
     fun questions(actor: Actor?,bankId: UUID,chapterId: UUID?,keyword: String?,p: PageSpec,view: String="full",type: String?=null,status: String?=null,unassigned: Boolean=false): Page<QuestionView> {
         if(type!=null && type !in listOf("SINGLE_CHOICE","MULTIPLE_CHOICE","TRUE_FALSE","FILL_BLANK","SHORT_ANSWER","READING","MARKDOWN")) invalid("/type")

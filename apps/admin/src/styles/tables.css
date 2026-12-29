@@ -60,3 +60,25 @@
   .bw-bank-table .arco-table-td:nth-child(3) { justify-self: start; }
   .bw-bank-table .arco-table-empty-row > td { display: block; }
 }
+
+.bank-sort-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.bank-sort-heading > span { display: inline-grid; color: #97a7bd; font-size: 12px; }
+.bank-sort-heading .arco-icon + .arco-icon { margin-top: -5px; }
+.bank-sort-heading:hover,
+.bw-bank-table [aria-sort] .bank-sort-heading,
+.bw-bank-table [aria-sort="ascending"] .arco-icon-caret-up,
+.bw-bank-table [aria-sort="descending"] .arco-icon-caret-down { color: #165dba; }
+.bw-list-toolbar .bank-mobile-sort { display: none; }
+@media (max-width: 640px) {
+  .bw-list-toolbar .bank-mobile-sort { display: inline-block; width: 128px; flex: 1 0 120px; }
+}

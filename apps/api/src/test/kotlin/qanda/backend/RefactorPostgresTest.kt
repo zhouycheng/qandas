@@ -108,6 +108,11 @@ class RefactorPostgresTest : PostgresFixture() {
             val included=call("GET","/question-banks?subjectId=${f.subject}&collegeId=$college&majorId=$major&grade=2",token=token)
             assertEquals(1,included["total"].asInt())
             assertEquals(0,call("GET","/question-banks?subjectId=${f.subject}&grade=3",token=token)["total"].asInt())
+            for(path in listOf("/search","/questions")) {
+                assertEquals(0,call("GET","$path?keyword=$needle",token=token)["total"].asInt())
+                assertEquals(0,call("GET","$path?keyword=$needle&majorId=$major",token=token)["total"].asInt())
+                assertEquals(1,call("GET","$path?keyword=$needle&majorId=$major&grade=2",token=token)["total"].asInt())
+            }
             val search=call("GET","/search?keyword=$needle&majorId=$major&grade=2&kind=QUESTION",token=token)
             assertTrue(search["items"].any { it["questionBankId"].asText()==f.bank.toString() })
             val optionSearch=call("GET","/search?keyword=$optionNeedle&majorId=$major&grade=2&kind=QUESTION",token=token)

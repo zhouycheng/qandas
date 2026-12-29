@@ -595,3 +595,39 @@
   .bw-list-toolbar .bw-quality-filter { width: 110px; }
   .bw-status-filters > button { padding-inline: 8px; }
 }
+
+.bank-catalog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.course-banks-loading { display: grid; min-height: 116px; place-items: center; }
+.course-banks-summary { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.course-banks-summary strong { color: var(--ink); font-size: 16px; overflow-wrap: anywhere; }
+.course-banks-summary span { flex: none; color: var(--muted); font-size: 13px; }
+.course-banks-hint { margin: 0; color: var(--color-text-2); line-height: 1.7; overflow-wrap: anywhere; }
+.course-banks-summary + .course-banks-hint { margin-top: 6px; font-size: 13px; }
+.course-banks-modal .arco-alert { margin-top: 14px; }
+.course-bank-rows { list-style: none; padding: 0; margin: 16px 0 0; overflow-y: auto; max-height: min(50dvh, 480px); border: 1px solid var(--line); border-radius: 8px; }
+.course-bank-rows.deleting { max-height: 32dvh; margin-bottom: 16px; }
+.course-bank-rows li { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px; }
+.course-bank-rows li + li { border-top: 1px solid #e8edf4; }
+.course-bank-rows li[draggable="true"] { cursor: grab; }
+.course-bank-rows li[draggable="true"]:hover { background: #f7faff; }
+.course-bank-rows .dragging { opacity: .45; }
+.course-bank-rows .drop-before { box-shadow: inset 0 2px var(--primary); }
+.course-bank-rows .drop-after { box-shadow: inset 0 -2px var(--primary); }
+.course-bank-grip, .course-bank-number { flex: none; color: var(--muted); }
+.course-bank-grip { font-size: 17px; }
+.course-bank-number { min-width: 1.5em; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
+.course-bank-label { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.course-bank-label strong { font-weight: 500; color: var(--ink); }
+.course-bank-label small { color: var(--color-text-2); }
+.course-bank-label > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.course-bank-moves { display: flex; flex: none; }
+@media (max-width: 640px) {
+  .course-name { font-size: 16px; text-overflow: ellipsis; }
+  .course-heading-fields > .arco-btn { padding-inline: 6px; }
+  .bank-catalog-actions .arco-btn { padding-inline: 8px; }
+  .course-banks-modal .arco-modal-content { padding: 16px; }
+  .course-bank-rows li { padding-inline: 6px; gap: 6px; }
+  .course-bank-rows .course-bank-grip { display: none; }
+  .course-bank-label > * { white-space: normal; overflow-wrap: anywhere; }
+  .course-bank-moves .arco-btn { width: 32px; height: 36px; }
+}

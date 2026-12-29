@@ -11,6 +11,7 @@ const reasons: Record<string, string> = { INTERNAL_ERROR: '服务处理失败', 
 const operations: Record<string, string> = {
   CREATE_ADMIN: '新增管理员', UPDATE_ADMIN: '编辑管理员', SECURITY_POLICY: '修改安全规则',
   CREATE_BANK: '新建题库', UPDATE_BANK: '修改题库', PUBLISH_BANK: '变更题库发布状态', IMPORT_PACKAGE: '导入题包',
+  REORDER_BANKS: '调整题库顺序', DELETE_BANK: '删除题库', DELETE_SUBJECT: '删除课程',
   CREATE_SUBJECT: '新建课程', UPDATE_SUBJECT: '编辑课程', CREATE_QUESTION: '新建题目', UPDATE_QUESTION: '编辑题目',
   CREATE_CHAPTER: '新建章节', UPDATE_CHAPTER: '编辑章节', UPDATE_USER_PROFILE: '修改学生资料', USER_STATUS: '变更账号状态',
   REORDER_CHAPTERS: '调整章节顺序', DELETE_CHAPTER: '删除章节', CREATE_COLLEGE: '新增学院', UPDATE_COLLEGE: '编辑学院',

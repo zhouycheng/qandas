@@ -140,7 +140,15 @@ export interface MajorQuery extends CollegeQuery {
   collegeId?: string
 }
 
+export type BankSortField = 'NAME' | 'COUNT' | 'STATUS'
+export type BankSort = `${BankSortField}_${'ASC' | 'DESC'}`
+export interface BankOrder {
+  snapshot: string
+  items: Pick<QuestionBank, 'id' | 'name' | 'textbook' | 'publicationStatus'>[]
+}
+
 export interface QuestionBankQuery extends PageQuery {
+  sort?: BankSort
   quality?: 'missingExplanation' | 'unassigned' | 'empty'
   keyword?: string
   subjectId?: string

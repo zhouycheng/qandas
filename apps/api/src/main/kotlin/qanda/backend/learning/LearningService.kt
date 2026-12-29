@@ -23,8 +23,8 @@ data class LocalDaysInput(val startDate: LocalDate,val endDateExclusive: LocalDa
 @Transactional(readOnly=true)
 class LearningService(private val sql: LearningMapper,private val reads: LearningReadMapper,private val clock: Clock) {
     @Transactional
-    fun clearWrongBook(userId: UUID): ClearWrongBookResult {
-        sql.clearWrongBook(userId)
+    fun clearWrongBook(userId: UUID, subjectId: UUID? = null): ClearWrongBookResult {
+        sql.clearWrongBook(userId, subjectId)
         return ClearWrongBookResult(true)
     }
 

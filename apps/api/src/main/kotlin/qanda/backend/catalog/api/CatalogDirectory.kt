@@ -8,5 +8,6 @@ import java.util.UUID
 interface CatalogDirectory {
     fun college(id: UUID?): CollegeView?
     fun major(id: UUID?): MajorView?
+    fun lockSubject(id: UUID): SubjectView?
     fun subject(id: UUID?): SubjectView?
 }

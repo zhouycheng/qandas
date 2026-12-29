@@ -1,8 +1,12 @@
 # 数据库设计
 
-当前结构由 `apps/api/src/main/resources/db/schema.sql` 和同目录 `user-settings.sql` 定义；监控权限由 `monitoring-permissions.sql` 定义。空库直接初始化，启动时检查结构。账号设置安装只创建自己的父子表，题库数据沿用原结构。下表按隔离 PostgreSQL 初始化后的结构整理。
+当前结构由 `apps/api/src/main/resources/db/schema.sql` 和同目录的增量脚本共同定义。监控权限由 `monitoring-permissions.sql` 定义。空库直接初始化，已有库通过增量脚本升级，服务启动时检查结构。下表按隔离 PostgreSQL 初始化后的结构整理。
 
-普通用户保存邮箱与微信绑定，测试登录码哈希及加密凭据归测试账号表，管理员密码独立保存。学院、专业和年级描述科目显示范围，空分类表示通用目录。批量查询通过 `visible_question_bank` 与 `active_question` 视图计算可见性和可用题目；`bank_visible`、`question_active` 提供同一规则的单项判断，科目条件组保存在 subject_category，升级时已有科目统一为通用。目录和搜索使用 `subject_matches_category`。
+普通用户保存邮箱与微信绑定，测试登录码哈希及加密凭据归测试账号表，管理员密码独立保存。批量查询通过 `visible_question_bank` 与 `active_question` 视图计算可见性和可用题目，`bank_visible`、`question_active` 提供同一规则的单项判断。
+
+科目显示范围保存在 `subject_category`。没有分类记录的科目通用。目录、推荐与搜索在分页前通过 `subject_matches_category` 匹配同一条记录内的学院、专业及年级。只有课程未限定的维度可以跳过，学生未选某项时无法满足该项限制。增量迁移 `008-subject-category-match` 更新已有库的匹配函数，保留原有课程与分类数据。
+
+增量迁移 `009-subject-workbench` 执行 `subject-workbench.sql`。`question_bank.display_order` 为课内展示位置，首次调整后从 0 排起，空值沿用更新时间倒序。调整顺序只修改展示位置，保留题库的更新时间和内容版本。新建题库、排序和删除课程时先锁定所属课程，再核对题库清单。删除课程会在同一事务中写入课程及所属题库的 `deleted_at`，保留历史引用。课程名唯一索引只覆盖未删除的课程。
 
 题目稳定身份与不可变修订分离，练习固定题目和材料修订。历史结果、同步序号与交卷屏障沿用数据库约束。成功同步任务正文保留三十天后可为空，`payload_bytes` 随之为零；其他状态必须保留完整正文。摘要、序号与回执继续用于幂等对账。内容检测上下文、请求、媒体和回调持久化；注销证明完成后与账号及会话外键解耦，保留限时幂等回执。个人头像和待检测媒体随对应账号／任务清理。具体事务与访问规则见[产品规则](product-rules.md)、[内容安全](content-safety.md)及[同步监控](sync-monitoring.md)。
 
@@ -802,11 +806,14 @@
 | `created_by` | `uuid` | 否 | — |
 | `created_at` | `timestamp with time zone` | 否 | `now()` |
 | `updated_at` | `timestamp with time zone` | 否 | `now()` |
+| `deleted_at` | `timestamp with time zone` | 是 | — |
+| `display_order` | `integer` | 是 | — |
 
 | 约束 | 定义 |
 | --- | --- |
 | `question_bank_content_version_check` | `CHECK ((content_version > 0))` |
 | `question_bank_created_by_fkey` | `FOREIGN KEY (created_by) REFERENCES admin_account(id)` |
+| `question_bank_display_order_check` | `CHECK ((display_order >= 0))` |
 | `question_bank_id_subject_id_key` | `UNIQUE (id, subject_id)` |
 | `question_bank_pkey` | `PRIMARY KEY (id)` |
 | `question_bank_publication_status_check` | `CHECK (((publication_status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying, 'UNPUBLISHED'::character varying, 'ARCHIVED'::character varying])::text[])))` |
@@ -955,13 +962,17 @@
 | `version` | `bigint` | 否 | `1` |
 | `created_at` | `timestamp with time zone` | 否 | `now()` |
 | `updated_at` | `timestamp with time zone` | 否 | `now()` |
+| `deleted_at` | `timestamp with time zone` | 是 | — |
 
 | 约束 | 定义 |
 | --- | --- |
-| `subject_name_key` | `UNIQUE (name)` |
 | `subject_pkey` | `PRIMARY KEY (id)` |
 | `subject_status_check` | `CHECK (((status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'INACTIVE'::character varying])::text[])))` |
 | `subject_version_check` | `CHECK ((version > 0))` |
+
+其他索引
+
+- `CREATE UNIQUE INDEX subject_live_name_idx ON public.subject USING btree (name) WHERE (deleted_at IS NULL)`
 
 ### `sync_command`
 

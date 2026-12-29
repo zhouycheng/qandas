@@ -2666,6 +2666,249 @@
           ]
         },
         {
+          "name": "Catalog_deleteSubject_DELETE",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{effectiveCommandKey}}"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/subjects/{{subjectId}}?expectedVersion={{expectedVersion}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "subjects",
+                "{{subjectId}}"
+              ],
+              "query": [
+                {
+                  "key": "expectedVersion",
+                  "value": "{{expectedVersion}}",
+                  "disabled": false
+                },
+                {
+                  "key": "expectedSnapshot",
+                  "value": "{{expectedSnapshot}}",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Catalog_deleteSubject_DELETE"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base=pm.environment.get('baseUrl');",
+                  "if(!/^https?:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?$/.test(base))throw new Error('本集合用于本地验收');",
+                  "const key=pm.environment.get('commandKey')||pm.variables.replaceIn('{{$guid}}');",
+                  "pm.variables.set('effectiveCommandKey',key);pm.environment.set('lastCommandKey',key);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('状态符合合同',()=>pm.expect(pm.response.code).to.eql(200));",
+                  "pm.test('禁止缓存',()=>pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store'));",
+                  "if(pm.response.headers.get('Content-Type')?.includes('application/json')&&pm.response.code<300){const b=pm.response.json();",
+                  "const session=b;",
+                  "if(session.accessToken)pm.environment.set(\"adminToken\",session.accessToken);",
+                  "if(b.version!==undefined)pm.environment.set('expectedVersion',b.version);if(b.contentVersion!==undefined)pm.environment.set('expectedContentVersion',b.contentVersion);",
+                  "if(b.id)pm.environment.set(\"subjectId\",b.id);",
+                  "const w=b.writer||b;if(w.writerToken)pm.environment.set('writerToken',w.writerToken);if(w.epoch!==undefined)pm.environment.set('expectedEpoch',w.epoch);if(w.acknowledgedSequence!==undefined){pm.environment.set('acknowledgedSequence',w.acknowledgedSequence);pm.environment.set('clientSequence',w.acknowledgedSequence+1);}",
+                  "if(b.commandId)pm.environment.set('commandId',b.commandId);if(b.acknowledgement){const a=b.acknowledgement;pm.environment.set('expectedVersion',a.version);pm.environment.set('acknowledgedSequence',a.acknowledgedSequence);pm.environment.set('clientSequence',a.acknowledgedSequence+1);}",
+                  "for(const key of ['sessionId','revisionId','subjectId','questionBankId']){if(b[key])pm.environment.set(key,b[key]);}",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Catalog_bankOrder_GET",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/subjects/{{subjectId}}/bank-order",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "subjects",
+                "{{subjectId}}",
+                "bank-order"
+              ],
+              "query": []
+            },
+            "description": "Catalog_bankOrder_GET"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base=pm.environment.get('baseUrl');",
+                  "if(!/^https?:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?$/.test(base))throw new Error('本集合用于本地验收');",
+                  "const key=pm.environment.get('commandKey')||pm.variables.replaceIn('{{$guid}}');",
+                  "pm.variables.set('effectiveCommandKey',key);pm.environment.set('lastCommandKey',key);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('状态符合合同',()=>pm.expect(pm.response.code).to.eql(200));",
+                  "pm.test('禁止缓存',()=>pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store'));",
+                  "if(pm.response.headers.get('Content-Type')?.includes('application/json')&&pm.response.code<300){const b=pm.response.json();",
+                  "const session=b;",
+                  "if(session.accessToken)pm.environment.set(\"adminToken\",session.accessToken);",
+                  "if(b.version!==undefined)pm.environment.set('expectedVersion',b.version);if(b.contentVersion!==undefined)pm.environment.set('expectedContentVersion',b.contentVersion);",
+                  "pm.environment.set('expectedSnapshot',b.snapshot);",
+                  "const w=b.writer||b;if(w.writerToken)pm.environment.set('writerToken',w.writerToken);if(w.epoch!==undefined)pm.environment.set('expectedEpoch',w.epoch);if(w.acknowledgedSequence!==undefined){pm.environment.set('acknowledgedSequence',w.acknowledgedSequence);pm.environment.set('clientSequence',w.acknowledgedSequence+1);}",
+                  "if(b.commandId)pm.environment.set('commandId',b.commandId);if(b.acknowledgement){const a=b.acknowledgement;pm.environment.set('expectedVersion',a.version);pm.environment.set('acknowledgedSequence',a.acknowledgedSequence);pm.environment.set('clientSequence',a.acknowledgedSequence+1);}",
+                  "for(const key of ['sessionId','revisionId','subjectId','questionBankId']){if(b[key])pm.environment.set(key,b[key]);}",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Catalog_reorderBanks_PUT",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{effectiveCommandKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/subjects/{{subjectId}}/bank-order",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "subjects",
+                "{{subjectId}}",
+                "bank-order"
+              ],
+              "query": []
+            },
+            "description": "Catalog_reorderBanks_PUT",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedSnapshot\": \"{{expectedSnapshot}}\",\n  \"ids\": [\n    \"00000000-0000-0000-0000-000000000002\",\n    \"00000000-0000-0000-0000-000000000001\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base=pm.environment.get('baseUrl');",
+                  "if(!/^https?:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?$/.test(base))throw new Error('本集合用于本地验收');",
+                  "const key=pm.environment.get('commandKey')||pm.variables.replaceIn('{{$guid}}');",
+                  "pm.variables.set('effectiveCommandKey',key);pm.environment.set('lastCommandKey',key);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('状态符合合同',()=>pm.expect(pm.response.code).to.eql(200));",
+                  "pm.test('禁止缓存',()=>pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store'));",
+                  "if(pm.response.headers.get('Content-Type')?.includes('application/json')&&pm.response.code<300){const b=pm.response.json();",
+                  "const session=b;",
+                  "if(session.accessToken)pm.environment.set(\"adminToken\",session.accessToken);",
+                  "if(b.version!==undefined)pm.environment.set('expectedVersion',b.version);if(b.contentVersion!==undefined)pm.environment.set('expectedContentVersion',b.contentVersion);",
+                  "const w=b.writer||b;if(w.writerToken)pm.environment.set('writerToken',w.writerToken);if(w.epoch!==undefined)pm.environment.set('expectedEpoch',w.epoch);if(w.acknowledgedSequence!==undefined){pm.environment.set('acknowledgedSequence',w.acknowledgedSequence);pm.environment.set('clientSequence',w.acknowledgedSequence+1);}",
+                  "if(b.commandId)pm.environment.set('commandId',b.commandId);if(b.acknowledgement){const a=b.acknowledgement;pm.environment.set('expectedVersion',a.version);pm.environment.set('acknowledgedSequence',a.acknowledgedSequence);pm.environment.set('clientSequence',a.acknowledgedSequence+1);}",
+                  "for(const key of ['sessionId','revisionId','subjectId','questionBankId']){if(b[key])pm.environment.set(key,b[key]);}",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Catalog_adminMajor_GET",
           "request": {
             "method": "GET",
@@ -4936,6 +5179,11 @@
               ],
               "query": [
                 {
+                  "key": "sort",
+                  "value": "NAME_ASC",
+                  "disabled": true
+                },
+                {
                   "key": "quality",
                   "value": "示例内容",
                   "disabled": true
@@ -5632,6 +5880,21 @@
                 "questions"
               ],
               "query": [
+                {
+                  "key": "collegeId",
+                  "value": "00000000-0000-0000-0000-000000000001",
+                  "disabled": true
+                },
+                {
+                  "key": "majorId",
+                  "value": "00000000-0000-0000-0000-000000000001",
+                  "disabled": true
+                },
+                {
+                  "key": "grade",
+                  "value": "1",
+                  "disabled": true
+                },
                 {
                   "key": "keyword",
                   "value": "示例内容",
@@ -6832,6 +7095,21 @@
               ],
               "query": [
                 {
+                  "key": "collegeId",
+                  "value": "00000000-0000-0000-0000-000000000001",
+                  "disabled": true
+                },
+                {
+                  "key": "majorId",
+                  "value": "00000000-0000-0000-0000-000000000001",
+                  "disabled": true
+                },
+                {
+                  "key": "grade",
+                  "value": "1",
+                  "disabled": true
+                },
+                {
                   "key": "page",
                   "value": "1",
                   "disabled": true
@@ -7016,6 +7294,81 @@
               "query": []
             },
             "description": "Discovery_clearFavorites_DELETE"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base=pm.environment.get('baseUrl');",
+                  "if(!/^https?:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?$/.test(base))throw new Error('本集合用于本地验收');",
+                  "const key=pm.environment.get('commandKey')||pm.variables.replaceIn('{{$guid}}');",
+                  "pm.variables.set('effectiveCommandKey',key);pm.environment.set('lastCommandKey',key);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('状态符合合同',()=>pm.expect(pm.response.code).to.eql(200));",
+                  "pm.test('禁止缓存',()=>pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store'));",
+                  "if(pm.response.headers.get('Content-Type')?.includes('application/json')&&pm.response.code<300){const b=pm.response.json();",
+                  "const session=b;",
+                  "if(session.accessToken)pm.environment.set(\"userToken\",session.accessToken);",
+                  "if(b.version!==undefined)pm.environment.set('expectedVersion',b.version);if(b.contentVersion!==undefined)pm.environment.set('expectedContentVersion',b.contentVersion);",
+                  "if(b.id)pm.environment.set(\"questionId\",b.id);",
+                  "const w=b.writer||b;if(w.writerToken)pm.environment.set('writerToken',w.writerToken);if(w.epoch!==undefined)pm.environment.set('expectedEpoch',w.epoch);if(w.acknowledgedSequence!==undefined){pm.environment.set('acknowledgedSequence',w.acknowledgedSequence);pm.environment.set('clientSequence',w.acknowledgedSequence+1);}",
+                  "if(b.commandId)pm.environment.set('commandId',b.commandId);if(b.acknowledgement){const a=b.acknowledgement;pm.environment.set('expectedVersion',a.version);pm.environment.set('acknowledgedSequence',a.acknowledgedSequence);pm.environment.set('clientSequence',a.acknowledgedSequence+1);}",
+                  "for(const key of ['sessionId','revisionId','subjectId','questionBankId']){if(b[key])pm.environment.set(key,b[key]);}",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Discovery_clearSubjectFavorites_DELETE",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{effectiveCommandKey}}"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/subjects/{{subjectId}}/favorites",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "subjects",
+                "{{subjectId}}",
+                "favorites"
+              ],
+              "query": []
+            },
+            "description": "Discovery_clearSubjectFavorites_DELETE"
           },
           "event": [
             {
@@ -9856,6 +10209,80 @@
                   "if(pm.response.headers.get('Content-Type')?.includes('application/json')&&pm.response.code<300){const b=pm.response.json();",
                   "const session=b;",
                   "if(session.accessToken)pm.environment.set(\"adminToken\",session.accessToken);",
+                  "if(b.version!==undefined)pm.environment.set('expectedVersion',b.version);if(b.contentVersion!==undefined)pm.environment.set('expectedContentVersion',b.contentVersion);",
+                  "const w=b.writer||b;if(w.writerToken)pm.environment.set('writerToken',w.writerToken);if(w.epoch!==undefined)pm.environment.set('expectedEpoch',w.epoch);if(w.acknowledgedSequence!==undefined){pm.environment.set('acknowledgedSequence',w.acknowledgedSequence);pm.environment.set('clientSequence',w.acknowledgedSequence+1);}",
+                  "if(b.commandId)pm.environment.set('commandId',b.commandId);if(b.acknowledgement){const a=b.acknowledgement;pm.environment.set('expectedVersion',a.version);pm.environment.set('acknowledgedSequence',a.acknowledgedSequence);pm.environment.set('clientSequence',a.acknowledgedSequence+1);}",
+                  "for(const key of ['sessionId','revisionId','subjectId','questionBankId']){if(b[key])pm.environment.set(key,b[key]);}",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learning_clearSubjectWrongBook_DELETE",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{effectiveCommandKey}}"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/subjects/{{subjectId}}/wrong-questions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "subjects",
+                "{{subjectId}}",
+                "wrong-questions"
+              ],
+              "query": []
+            },
+            "description": "Learning_clearSubjectWrongBook_DELETE"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base=pm.environment.get('baseUrl');",
+                  "if(!/^https?:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?$/.test(base))throw new Error('本集合用于本地验收');",
+                  "const key=pm.environment.get('commandKey')||pm.variables.replaceIn('{{$guid}}');",
+                  "pm.variables.set('effectiveCommandKey',key);pm.environment.set('lastCommandKey',key);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('状态符合合同',()=>pm.expect(pm.response.code).to.eql(200));",
+                  "pm.test('禁止缓存',()=>pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store'));",
+                  "if(pm.response.headers.get('Content-Type')?.includes('application/json')&&pm.response.code<300){const b=pm.response.json();",
+                  "const session=b;",
+                  "if(session.accessToken)pm.environment.set(\"userToken\",session.accessToken);",
                   "if(b.version!==undefined)pm.environment.set('expectedVersion',b.version);if(b.contentVersion!==undefined)pm.environment.set('expectedContentVersion',b.contentVersion);",
                   "const w=b.writer||b;if(w.writerToken)pm.environment.set('writerToken',w.writerToken);if(w.epoch!==undefined)pm.environment.set('expectedEpoch',w.epoch);if(w.acknowledgedSequence!==undefined){pm.environment.set('acknowledgedSequence',w.acknowledgedSequence);pm.environment.set('clientSequence',w.acknowledgedSequence+1);}",
                   "if(b.commandId)pm.environment.set('commandId',b.commandId);if(b.acknowledgement){const a=b.acknowledgement;pm.environment.set('expectedVersion',a.version);pm.environment.set('acknowledgedSequence',a.acknowledgedSequence);pm.environment.set('clientSequence',a.acknowledgedSequence+1);}",
