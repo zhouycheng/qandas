@@ -5368,6 +5368,22 @@
         "operationId": "Content_adminBanks_GET",
         "parameters": [
           {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "NAME_ASC",
+                "NAME_DESC",
+                "COUNT_ASC",
+                "COUNT_DESC",
+                "STATUS_ASC",
+                "STATUS_DESC"
+              ]
+            }
+          },
+          {
             "name": "quality",
             "in": "query",
             "required": false,
@@ -8962,6 +8978,33 @@
         ],
         "operationId": "Content_search_GET",
         "parameters": [
+          {
+            "name": "collegeId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "majorId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "grade",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
           {
             "name": "keyword",
             "in": "query",

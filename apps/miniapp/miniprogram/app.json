@@ -5,6 +5,8 @@
     "page/stats/index",
     "page/practice/index",
     "page/practice-records/index",
+    "page/announcements/index",
+    "page/community-group/index",
     "page/question-detail/index",
     "page/my/index",
     "page/about/index",

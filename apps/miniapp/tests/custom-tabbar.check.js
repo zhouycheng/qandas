@@ -137,9 +137,7 @@ function checkBottomSpace() {
   assert('留白 - tabBar 高度不超过预留值', wrapHeight > 0 && wrapHeight <= reserved,
     `实际 ${wrapHeight}rpx，页面预留 ${reserved}rpx`)
 
-  // 通栏滚动的页面：靠根容器 padding 让位
-  // stats 用根 padding；my 改版后把让位放在底部协议链接上（设计稿 781:1922
-  // 的内容区是白底通栏，根容器不再有内边距），所以这里连 @import 一起读。
+  // 通栏滚动的页面用根容器的底部内边距为悬浮底栏让位。
   ;['stats', 'my'].forEach((name) => {
     const wxss = readWithImports(`page/${name}/index.wxss`)
     const matched = wxss.match(/\.[a-z-]*page\s*\{[^}]*padding:\s*[^;}]*?(\d+)rpx\s*;/)

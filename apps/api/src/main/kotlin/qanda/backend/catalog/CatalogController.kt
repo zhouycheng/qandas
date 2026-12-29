@@ -2,6 +2,10 @@ package qanda.backend.catalog
 
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.web.bind.annotation.*
+import qanda.backend.content.BankOrderInput
+import qanda.backend.content.BankOrderResult
+import qanda.backend.content.BankOrderView
+import qanda.backend.content.SubjectBanks
 import qanda.backend.identity.Sessions
 import qanda.backend.platform.http.*
 import qanda.backend.platform.security.*
@@ -9,10 +13,30 @@ import java.util.UUID
 
 @RestController
 @RequestMapping("/api/v1",produces=["application/json"])
-class CatalogController(private val service: CatalogService,private val sessions: Sessions,private val commands: Commands,private val directory: qanda.backend.catalog.api.CatalogDirectory) {
+class CatalogController(private val service: CatalogService,private val banks: SubjectBanks,private val sessions: Sessions,private val commands: Commands,private val directory: qanda.backend.catalog.api.CatalogDirectory) {
     @GetMapping("/admin/colleges/{id}") fun adminCollege(@PathVariable id: UUID): CollegeView { sessions.admin();return service.college(id) }
     @GetMapping("/admin/majors/{id}") fun adminMajor(@PathVariable id: UUID): MajorView { sessions.admin();return service.major(id) }
     @GetMapping("/admin/subjects/{id}") fun adminSubject(@PathVariable id: UUID): SubjectView { sessions.admin();return service.subject(id,false) }
+    @GetMapping("/admin/subjects/{id}/bank-order")
+    fun bankOrder(@PathVariable id: UUID): BankOrderView {
+        sessions.admin()
+        return banks.order(id)
+    }
+    @PutMapping("/admin/subjects/{id}/bank-order")
+    fun reorderBanks(@PathVariable id: UUID, @RequestBody input: BankOrderInput,
+                     @RequestHeader("Idempotency-Key") key: UUID, r: HttpServletRequest): BankOrderResult {
+        return commands.run(sessions.admin(), key, "REORDER_BANKS:$id", input, BankOrderResult::class.java, r.requestId()) {
+            banks.reorder(id, input)
+        }
+    }
+    @DeleteMapping("/admin/subjects/{id}")
+    fun deleteSubject(@PathVariable id: UUID, @RequestParam expectedVersion: Long,
+                      @RequestParam(required=false) expectedSnapshot: UUID?,
+                      @RequestHeader("Idempotency-Key") key: UUID, r: HttpServletRequest): MutationResult {
+        return commands.run(sessions.admin(), key, "DELETE_SUBJECT:$id", listOf(expectedVersion, expectedSnapshot), MutationResult::class.java, r.requestId()) {
+            banks.deleteSubject(id, expectedVersion, expectedSnapshot)
+        }
+    }
     @GetMapping("/colleges") fun colleges(@RequestParam(defaultValue="1") page: Int,@RequestParam(defaultValue="20") pageSize: Int): Page<CollegeView> = service.colleges(PageSpec(page,pageSize),false)
     @GetMapping("/colleges/{id}/majors") fun majors(@PathVariable id: UUID,@RequestParam(defaultValue="1") page: Int,@RequestParam(defaultValue="20") pageSize: Int): Page<MajorView> = service.majors(id,PageSpec(page,pageSize),false)
     @GetMapping("/subjects") fun subjects(@org.springdoc.core.annotations.ParameterObject @ModelAttribute filter: CategoryFilter,@RequestParam(required=false) keyword: String?,@RequestParam(defaultValue="false") includeProgress: Boolean,@RequestParam(defaultValue="1") page: Int,@RequestParam(defaultValue="20") pageSize: Int): Page<SubjectView> { val actor=sessions.studentOrGuest();filter.validate(directory);return service.subjects(PageSpec(page,pageSize),keyword,true,actor?.id,includeProgress,filter) }

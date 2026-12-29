@@ -1,5 +1,5 @@
 {
-  "navigationBarTitleText": "最近练习",
+  "navigationBarTitleText": "练习记录",
   "usingComponents": {
     "page-header": "/components/page-header/index"
   },

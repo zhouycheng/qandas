@@ -133,10 +133,10 @@ class ContentRedisPostgresTest: PostgresFixture() {
         val scope=qanda.backend.practice.ScopeInput(f.bank,count=2,order="RANDOM")
         val first=practiceService.preview(actor,scope)
         val version=first.contentVersion
-        assertNotNull(cacheRedis.opsForValue().get("$namespace:practice-groups:${f.bank}:$version"))
+        assertNotNull(cacheRedis.opsForValue().get("$namespace:practice-groups:v2:${f.bank}:$version"))
         val sets=(1..16).map { practiceService.preview(actor,scope).selectedQuestionIds }.toSet()
         assertTrue(sets.size>1,"Random practice must not share a cached final selection")
-        val key="$namespace:practice-groups:${f.bank}:${version+1}"
+        val key="$namespace:practice-groups:v2:${f.bank}:${version+1}"
         TransactionTemplate(transactionManager).executeWithoutResult { status ->
             jdbc.update("UPDATE question SET status='INACTIVE' WHERE id=?",f.questions.first());queries.bumpBank(f.bank)
             assertEquals(3,practiceService.preview(actor,scope).availableCount.toInt())

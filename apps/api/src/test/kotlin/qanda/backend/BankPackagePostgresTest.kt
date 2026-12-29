@@ -15,6 +15,44 @@ import javax.imageio.ImageIO
 class BankPackagePostgresTest: PostgresFixture() {
     @org.springframework.beans.factory.annotation.Autowired lateinit var excel: qanda.backend.application.ExcelService
 
+    @Test fun `ZIP 追加章节按原顺序压紧且未确认题目更新时整体回滚`() {
+        val f = fixture()
+        val path = "/admin/question-banks/${f.bank}"
+        val last = id(call("POST", "$path/chapters", mapOf("name" to "已存在", "sortOrder" to 10000)))
+        val first = id(call("POST", "$path/chapters", mapOf("name" to "开篇", "sortOrder" to 0)))
+        val before = call("GET", "$path/chapters")
+        val target = f.questions[2]
+        val portable = jdbc.queryForObject("SELECT portable_id FROM question WHERE id=?", UUID::class.java, target)!!
+        val manifest = mapOf(
+            "format" to "qanda-question-bank", "version" to "1.0", "bank" to mapOf("name" to "导入"),
+            "assets" to emptyList<Any>(), "sources" to emptyList<Any>(),
+            "chapters" to listOf(mapOf("id" to "old", "name" to "已存在"), mapOf("id" to "new", "name" to "新增")),
+            "questions" to listOf(mapOf("id" to portable, "chapterId" to "new", "type" to "TRUE_FALSE",
+                "stem" to "更新判断题", "correctValue" to true, "explanation" to "更新解析"))
+        )
+        val bytes = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zip ->
+                zip.putNextEntry(ZipEntry("bank.json"))
+                zip.write(json.writeValueAsBytes(manifest))
+            }
+        }.toByteArray()
+        val upload = call("POST", "$path/package/uploads", mapOf("sizeBytes" to bytes.size))["uploadId"].asText()
+        assertEquals(204, raw("PUT", "$path/package/uploads/$upload/0", bytes, contentType = "application/octet-stream").statusCode())
+        val preview = call("POST", "$path/package/preview", mapOf("uploadId" to upload))
+        assertEquals(listOf("新增"), preview["newChapters"].map { it.asText() })
+        assertEquals(before, call("GET", "$path/chapters"))
+        val body = mapOf("uploadId" to upload, "digest" to preview["digest"], "expectedContentVersion" to preview["contentVersion"])
+        call("POST", "$path/package/commit", body, status = 422)
+        assertEquals(before, call("GET", "$path/chapters"))
+        assertEquals(preview["contentVersion"], call("GET", path)["contentVersion"])
+        call("POST", "$path/package/commit", body + ("confirmUpdates" to true))
+        val after = call("GET", "$path/chapters")
+        assertEquals(listOf(0, 1, 2), after.map { it["sortOrder"].asInt() })
+        assertEquals(listOf(first, last), after.take(2).map { id(it) })
+        assertEquals(listOf(1, 2, 1), after.map { it["version"].asInt() })
+        assertEquals(after[2]["id"], call("GET", "/admin/questions/$target")["chapterId"])
+    }
+
     @Test fun `only a missing format uses the plain text compatibility path`() {
         val bank = fixture()
         val question = bank.questions[2]

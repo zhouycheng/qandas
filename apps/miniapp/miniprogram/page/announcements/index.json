@@ -1,0 +1,8 @@
+{
+  "navigationBarTitleText": "公告",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "rich-content": "/components/rich-content/index",
+    "community-group": "/components/community-group/index"
+  }
+}

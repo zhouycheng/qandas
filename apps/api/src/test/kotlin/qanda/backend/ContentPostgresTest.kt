@@ -189,7 +189,8 @@ class ContentPostgresTest : PostgresFixture() {
         val major=id(call("POST","/admin/majors",mapOf("collegeId" to college,"name" to "分类专业","code" to "CATEGORY")))
         val f=fixture(listOf(mapOf("majorId" to major,"grade" to 2)))
         assertFalse(call("GET","/me",token=student.token).has("profileComplete"))
-        assertEquals(1,call("GET","/question-banks?subjectId=${f.subject}&grade=2",token=student.token)["total"].asInt())
+        assertEquals(0,call("GET","/question-banks?subjectId=${f.subject}&grade=2",token=student.token)["total"].asInt())
+        assertEquals(1,call("GET","/question-banks?subjectId=${f.subject}&majorId=$major&grade=2",token=student.token)["total"].asInt())
         assertEquals(0,call("GET","/question-banks?subjectId=${f.subject}&grade=3",token=student.token)["total"].asInt())
         call("GET","/question-banks/${f.bank}",token=null)
         call("PUT","/me/favorites/${f.questions.first()}",token=student.token)
@@ -257,6 +258,38 @@ class ContentPostgresTest : PostgresFixture() {
         assertFalse(trial["items"].first()["question"]["referenceAnswer"].isNull)
         assertEquals("view",trial["configuration"]["mode"].asText())
         call("POST","/practice/sessions",studyInput+mapOf("timeLimitSeconds" to 1),s.token,422)
+    }
+
+    @Test fun `preview order survives trial creation progress and result review across question types`() {
+        val f = fixture()
+        val learner = student()
+        val extra = id(call("POST", "/admin/questions", question(f.bank, "SINGLE_CHOICE")))
+        val scope = mapOf("questionBankId" to f.bank, "count" to 5)
+        val sequential = call("POST", "/practice/scope-preview", scope, learner.token)
+        assertEquals(f.questions + extra, sequential["selectedQuestionIds"].map { UUID.fromString(it.asText()) })
+        val random = call("POST", "/practice/scope-preview", scope + ("order" to "RANDOM"), learner.token)
+        val selected = random["selectedQuestionIds"].map { UUID.fromString(it.asText()) }
+        assertEquals((f.questions + extra).toSet(), selected.toSet())
+        val input = mapOf("scope" to scope + ("questionIds" to selected), "mode" to "practice",
+            "feedback" to "AFTER_FINISH", "expectedContentVersion" to random["contentVersion"].asLong())
+        fun assertOrder(view: JsonNode) {
+            assertEquals(selected.indices.toList(), view["items"].map { it["position"].asInt() })
+            assertEquals(selected, view["items"].map { id(it["question"]) })
+        }
+        assertOrder(call("POST", "/practice/trial-snapshots", input, null))
+        val session = call("POST", "/practice/sessions", input + ("deviceId" to UUID.randomUUID()), learner.token)
+        assertOrder(session)
+        val path = "/practice/sessions/${id(session)}"
+        val changes = answers(session).reversed()
+        progress("$path/sync-commands", progressBody(session) + mapOf("currentIndex" to 2, "items" to changes), learner.token)
+        val resumed = call("GET", path, token = learner.token)
+        assertOrder(resumed)
+        assertEquals(2, resumed["currentIndex"].asInt())
+        val result = finish("$path/finish", mapOf("expectedVersion" to resumed["version"].asLong(), "durationSeconds" to 0,
+            "writerToken" to session["writer"]["writerToken"].asText(), "items" to changes), learner.token)
+        assertOrder(result)
+        assertEquals(0, call("GET", path, token = learner.token)["currentIndex"].asInt())
+        assertEquals(4, result["objective"]["correct"].asInt())
     }
 
     @Test fun `reading groups preserve material revisions and fill blanks grade as atomic questions`() {
@@ -463,7 +496,8 @@ class ContentPostgresTest : PostgresFixture() {
         assertEquals(1,call("GET","/me/wrong-questions?questionBankId=${f.bank}",token=s.token)["total"].asInt())
         val wrong=selected("WRONG")
         finish("/practice/sessions/${id(wrong)}/finish",mapOf("expectedVersion" to 1,"durationSeconds" to 0,"writerToken" to wrong["writer"]["writerToken"].asText(),"items" to answers(wrong)),s.token)
-        assertEquals(0,call("GET","/me/wrong-questions?questionBankId=${f.bank}",token=s.token)["total"].asInt())
+        assertEquals(1,call("GET","/me/wrong-questions?questionBankId=${f.bank}",token=s.token)["total"].asInt())
+        assertEquals(0,call("GET","/me/wrong-questions?status=UNMASTERED&questionBankId=${f.bank}",token=s.token)["total"].asInt())
         assertEquals(1,call("GET","/me/wrong-questions?status=MASTERED&questionBankId=${f.bank}",token=s.token)["total"].asInt())
         assertEquals(id(wrong).toString(),call("GET","/me/recent-learning",token=s.token)["items"].first()["id"].asText())
         call("DELETE","/me/favorites/$questionId",token=s.token)

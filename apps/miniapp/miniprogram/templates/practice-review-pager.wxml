@@ -1,5 +1,0 @@
-<view wx:if="{{reviewPageCount > 1}}" class="res-pager">
-  <button class="q-button q-button--text {{!reviewPageIndex ? 'q-button--disabled' : ''}}" disabled="{{!reviewPageIndex}}" data-step="-1" catchtap="changeReviewPage" hover-class="q-button-hover">上一页</button>
-  <text>{{reviewPageIndex + 1}} / {{reviewPageCount}}</text>
-  <button class="q-button q-button--text {{reviewPageIndex + 1 >= reviewPageCount ? 'q-button--disabled' : ''}}" disabled="{{reviewPageIndex + 1 >= reviewPageCount}}" data-step="1" catchtap="changeReviewPage" hover-class="q-button-hover">下一页</button>
-</view>

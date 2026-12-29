@@ -106,6 +106,31 @@ it.each([
   expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ subjectId: 's3', sort, page: '1' })
 })
 
+it.each([
+  ['wrong', '错题重练', '反复错', 'repeat'],
+  ['favorites', '练习收藏', '待练习', 'pending'],
+] as const)('%s 跨页出题包含其他页的可练题库，排除下架和当前筛选无题的题库', async (section, action, label, chip) => {
+  const facets = [
+    {...facet, questionBankId:'hidden', availableCount:0, availableRepeatCount:0, availablePracticedCount:0},
+    {...facet, availableCount:15, availableRepeatCount:11, availablePracticedCount:4},
+    {...facet, questionBankId:'other', availableCount:4, availableRepeatCount:0, availablePracticedCount:4},
+  ]
+  request.mockImplementation(async path => {
+    if (path.startsWith('/me/question-collections/summary')) return {total:20, facets}
+    const filtered = new URL(path,location.href).searchParams.get('chip') === chip
+    return {items:[row], total:filtered ? 11 : 20, pageSize:10, page:1}
+  })
+  render(<Review {...props} section={section}/>)
+  fireEvent.click(await screen.findByRole('button',{name:action}))
+  expect(props.onPractice).toHaveBeenLastCalledWith(expect.objectContaining({questionBankIds:['bank','other'], count:19}))
+  fireEvent.click(screen.getByRole('button',{name:label}))
+  fireEvent.click(await screen.findByRole('button',{name:action}))
+  const scope = props.onPractice.mock.lastCall![0]
+  expect(scope).toMatchObject({questionBankId:'bank', count:11, collectionChip:chip})
+  expect(scope.questionBankIds).toBeUndefined()
+  expect(scope.questionIds).toBeUndefined()
+})
+
 it('展开错题显示当前题干与解析，单题练习保留筛选范围', async () => {
   request.mockImplementation(async path => {
     if (path.startsWith('/me/question-collections/summary')) return { total: 1, facets: [facet] }

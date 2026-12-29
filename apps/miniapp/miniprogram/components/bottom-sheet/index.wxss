@@ -18,12 +18,12 @@
   right: 0;
   top: 0;
   bottom: 0;
-  background: rgba(15, 23, 42, 0.45);
-  animation: mask-fade-in 0.2s ease-out;
+  background: var(--mask);
+  animation: mask-fade-in var(--motion-enter) ease-out;
 }
 
 .mask.is-closing {
-  animation: mask-fade-out 0.16s ease-in forwards;
+  animation: mask-fade-out var(--motion-exit) ease-in forwards;
 }
 
 @keyframes mask-fade-in {
@@ -58,7 +58,7 @@
   background: var(--card);
   border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
   padding-bottom: env(safe-area-inset-bottom);
-  animation: sheet-rise 0.22s ease-out;
+  animation: sheet-rise var(--motion-slide) ease-out;
 }
 
 @keyframes sheet-rise {
@@ -72,7 +72,7 @@
 }
 
 .panel.is-closing {
-  animation: sheet-fall 0.16s ease-in forwards;
+  animation: sheet-fall var(--motion-exit) ease-in forwards;
 }
 
 @keyframes sheet-fall {
@@ -94,7 +94,7 @@
   border-radius: var(--radius-card);
   padding-bottom: 0;
   box-shadow: 0 24rpx 60rpx rgba(15, 23, 36, 0.24);
-  animation: modal-pop 0.2s ease-out;
+  animation: modal-pop var(--motion-enter) ease-out;
 }
 
 @keyframes modal-pop {
@@ -110,7 +110,7 @@
 }
 
 .panel-center.is-closing {
-  animation: modal-out 0.16s ease-in forwards;
+  animation: modal-out var(--motion-exit) ease-in forwards;
 }
 
 @keyframes modal-out {
@@ -168,22 +168,27 @@
   padding: 24rpx 32rpx 32rpx;
 }
 
-/* A definite height lets the native scroll-view shrink above the fixed footer. */
-.panel-fixed-footer { height: 85vh; }
-.panel-fixed-footer .panel-body { height: 0; max-height: none; }
+/* 前三行留给拖动条、标题和可选的头部插槽。让原生滚动视口只占用底栏上方的可用高度。 */
+.panel-fixed-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+}
+.panel-fixed-footer .panel-body { grid-row: 4; height: 100%; max-height: none; }
+.panel-fixed-footer .panel-footer { grid-row: 5; }
 
 .panel-grip { flex: none; width: 72rpx; height: 8rpx; margin: 16rpx auto 0; border-radius: 999rpx; background: var(--line); }
 .panel-footer { flex: none; padding: 16rpx 32rpx 28rpx; }
 
 .panel-header .panel-close.panel-close {
   display: flex;
-  flex: 0 0 44px;
+  flex: 0 0 var(--touch-min);
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 44px;
-  min-width: 44px;
-  height: 44px;
+  width: var(--touch-min);
+  min-width: var(--touch-min);
+  height: var(--touch-min);
   margin: 0 -11px 0 12px;
   padding: 0;
   border: 0;

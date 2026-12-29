@@ -22,7 +22,7 @@ async function run() {
   const my = new MyViewModel({ storage })
   const feedback = new FeedbackViewModel({ storage })
   let linked
-  const stop = autorun(() => { linked = [my.load().data.learnRows.find(row => row.key === 'feedback').unread, feedback.projectRemote()] })
+  const stop = autorun(() => { linked = [my.load().data.serviceRows.find(row => row.key === 'feedback').unread, feedback.projectRemote()] })
   assert.equal(linked[0], true); assert.deepEqual(linked[1], { questionUnread: true, courseUnread: true })
   api.request = async () => ({ ok: false, reason: '离线' })
   await assert.rejects(remote.refreshFeedbackSummary(storage), /离线/)

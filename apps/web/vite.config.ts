@@ -15,10 +15,14 @@ export default defineConfig(({ mode }) => {
         resolveId(id) { if (id === 'virtual:practice-core') return '\0' + id },
         async load(id) {
           if (id !== '\0virtual:practice-core') return
-          // Bundle the same two pure CommonJS modules used by the WeChat client.
+          // Bundle the pure practice rules shared with the WeChat client.
           const result = await build({
             stdin: {
-              contents: "export { gradeBlanks } from './utils/fill-blank.js'; export { summary } from './models/client-result.js'",
+              contents: [
+                "export { gradeBlanks } from './utils/fill-blank.js'",
+                "export { summary } from './models/client-result.js'",
+                "export { orderedItems } from './models/practice-snapshot.js'",
+              ].join('\n'),
               resolveDir: miniapp,
             },
             bundle: true, write: false, format: 'esm', metafile: true,

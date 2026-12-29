@@ -18,7 +18,14 @@ class LearningController(private val periods: qanda.backend.platform.queries.Sta
     @PostMapping("/me/learning-overview") fun pendingOverview(@RequestBody input: PendingLearningInput): LearningOverviewView = reads.overview(sessions.student().id,input.deviceId,input.pendingSessionIds,input.pendingQuestionIds,input.pendingAssessmentItemIds,input.pendingItemIds)
     @GetMapping("/me/question-collections/summary") fun collectionSummary(@RequestParam kind: String): CollectionSummaryView = reads.summary(sessions.student().id,kind)
     @GetMapping("/me/recent-learning") fun recent(@RequestParam(required=false) deviceId: UUID?,@RequestParam(defaultValue="1") page: Int,@RequestParam(defaultValue="20") pageSize: Int): Page<PracticeSummary> = practice.history(sessions.student().id,PageSpec(page,pageSize),deviceId)
-    @GetMapping("/me/wrong-questions") fun wrong(@RequestParam(defaultValue="UNMASTERED") status: String,@RequestParam(required=false) questionBankId: UUID?,@RequestParam(required=false) subjectId: UUID?,@RequestParam(defaultValue="all") chip: String,@RequestParam(defaultValue="recent") sort: String,@RequestParam(defaultValue="1") page: Int,@RequestParam(defaultValue="20") pageSize: Int): Page<WrongView> = reads.wrong(sessions.student().id,status,questionBankId,PageSpec(page,pageSize),subjectId,chip,sort)
+    @GetMapping("/me/wrong-questions") fun wrong(@RequestParam(defaultValue="ALL") status: String,@RequestParam(required=false) questionBankId: UUID?,@RequestParam(required=false) subjectId: UUID?,@RequestParam(defaultValue="all") chip: String,@RequestParam(defaultValue="recent") sort: String,@RequestParam(defaultValue="1") page: Int,@RequestParam(defaultValue="20") pageSize: Int): Page<WrongView> = reads.wrong(sessions.student().id,status,questionBankId,PageSpec(page,pageSize),subjectId,chip,sort)
+    @DeleteMapping("/me/subjects/{subjectId}/wrong-questions")
+    fun clearSubjectWrongBook(@PathVariable subjectId: UUID, @RequestHeader("Idempotency-Key") key: UUID, request: HttpServletRequest): ClearWrongBookResult {
+        val actor = sessions.student()
+        return commands.run(actor, key, "CLEAR_SUBJECT_WRONG_BOOK:$subjectId", subjectId, ClearWrongBookResult::class.java, request.requestId()) {
+            service.clearWrongBook(actor.id, subjectId)
+        }
+    }
     @DeleteMapping("/me/wrong-questions")
     fun clearWrongBook(@RequestHeader("Idempotency-Key") key: UUID, request: HttpServletRequest): ClearWrongBookResult {
         val actor = sessions.student()

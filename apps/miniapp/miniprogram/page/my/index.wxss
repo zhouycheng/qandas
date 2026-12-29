@@ -1,45 +1,182 @@
 @import "../../styles/list-page.wxss";
+
 page { background: var(--card); }
-.feedback-dot { flex: none; width: 20rpx; height: 20rpx; margin-left: 10rpx; border-radius: 50%; background: var(--feedback-dot); }
 
-/* 我的｜设计稿 Figma 781:1922（画板 402x874，系数 750/402 ≈ 1.8657）
-   三页公共的行高 / 分隔线 / 配色在 styles/list-page.wxss，这里只写本页差异。 */
-
-.profile-hover {
-  opacity: 0.86;
-}
-
-/* 分区标题与第一行之间留 8px（设计稿 276 → 284） */
-.group-title {
-  margin-bottom: 15rpx;
-}
-
-.link-hover {
-  opacity: 0.72;
-}
-
-/* 已登录时把让位空间交给独立的退出按钮，未登录时仍由协议区兜底。 */
-.links-compact {
-  padding-bottom: 0;
-}
-
-.logout-block {
-  margin-top: 44rpx;
+.my-page {
   padding-bottom: 272rpx;
+  padding-bottom: calc(272rpx + env(safe-area-inset-bottom));
 }
 
-.logout-button {
-  width: 100%;
-  background: var(--page-bg);
-  color: var(--text-main);
+.profile, .exam-card, .tool, .legal-link {
+  display: flex;
+  align-items: center;
+  transition: opacity var(--motion-press) ease;
 }
 
-.logout-note {
-  display: block;
-  margin-top: 14rpx;
-  font-size: var(--font-caption);
-  line-height: var(--leading-caption);
+.profile { padding: var(--space-md) 4rpx var(--space-lg) 0; }
+.profile-avatar { width: 112rpx; height: 112rpx; }
+.profile-avatar-img { width: 100%; height: 100%; }
+.profile-main { flex: 1; min-width: 0; margin: 0 var(--space-md); }
+.profile-name, .profile-meta, .exam-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.profile-name { font-size: var(--font-display); line-height: var(--leading-display); font-weight: 600; }
+.profile-meta, .profile-action, .tool-value, .reply, .legal-link, .exam-link, .exam-add {
+  font-size: var(--font-secondary);
+  line-height: var(--leading-secondary);
+}
+.profile-meta { margin-top: var(--space-xs); color: var(--text-sub); }
+.profile-action, .exam-link {
+  display: flex;
+  align-items: center;
+  flex: none;
   font-weight: 500;
+  color: var(--brand);
+}
+.my-page .chevron { width: 7px; height: 7px; margin-left: 6px; border-color: currentColor; }
+
+/* 插画左侧留白承载原生文字。长考试名称只在这一列内省略。 */
+.exam-card {
+  position: relative;
+  overflow: hidden;
+  min-height: 214rpx;
+  border-radius: var(--radius-card);
+  background: var(--brand-soft);
+}
+.exam-cover {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.exam-copy {
+  position: relative;
+  width: 56%;
+  padding: var(--space-md) 0 var(--space-md) var(--space-lg);
+}
+.exam-link { color: var(--brand-dark); }
+.exam-name { font-weight: 600; font-size: var(--font-title); line-height: var(--leading-title); }
+.exam-link + .exam-name { margin-top: var(--space-xs); }
+.exam-days, .exam-status {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: var(--font-body);
+  line-height: var(--leading-metric);
+}
+.day-number, .exam-status { color: var(--brand-dark); font-weight: 600; }
+.day-number { font-size: var(--font-metric); font-variant-numeric: tabular-nums; }
+.exam-add {
+  display: inline-flex;
+  align-items: center;
+  margin-top: var(--space-sm);
+  padding: 6px 12px;
+  border-radius: var(--radius-tag);
+  background: var(--brand);
+  color: var(--card);
+  font-weight: 500;
+}
+.add-icon { position: relative; width: 12px; height: 12px; margin-right: 5px; }
+.add-icon::before, .add-icon::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  height: 2px;
+  width: 100%;
+  border-radius: 1px;
+  background: currentColor;
+}
+.add-icon::after { transform: rotate(90deg); }
+
+.learning-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-md);
+  margin: var(--space-md) 0;
+}
+.tool {
+  min-height: 160rpx;
+  padding: var(--space-sm) 20rpx var(--space-sm) var(--space-md);
+  border-radius: var(--radius-card);
+}
+.tool-practice { background: linear-gradient(110deg, var(--brand-soft), #DCECFF); color: var(--brand-dark); }
+.tool-layout { background: linear-gradient(110deg, #F5F3FF, #E8E4FF); color: #5948B9; }
+.tool-copy { flex: 1; min-width: 0; }
+.tool-title { color: var(--text-main); font-size: var(--font-body); line-height: var(--leading-body); font-weight: 600; }
+.tool-value { margin-top: var(--space-xs); font-variant-numeric: tabular-nums; }
+.tool-icon { flex: none; width: 112rpx; height: 112rpx; }
+
+/* 服务行的图标、分隔线和尾箭头分别对齐。 */
+.service {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding-right: 4rpx;
+  transition: background-color var(--motion-press) ease;
+}
+.service + .service::before {
+  content: "";
+  position: absolute;
+  left: calc(24px + var(--space-md));
+  right: 0;
+  top: 0;
+  height: 1px;
+  transform: scaleY(.5);
+  background: var(--line);
+}
+.service-icon { flex: none; width: 24px; height: 24px; margin-right: var(--space-md); }
+.service-title { flex: 1; min-width: 0; font-size: var(--font-body); line-height: var(--leading-body); font-weight: 500; }
+.service .chevron { margin-left: var(--space-sm); color: var(--text-disabled); }
+.reply { display: flex; flex: none; align-items: center; color: var(--text-sub); }
+.feedback-dot { width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--feedback-dot); }
+
+.account-footer { margin-top: var(--space-xl); }
+.legal-links { display: flex; justify-content: center; }
+.logout-block + .legal-links { margin-top: var(--space-md); }
+.legal-link {
+  position: relative;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-lg);
   color: var(--text-sub);
-  text-align: center;
+}
+.legal-link + .legal-link::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  height: 12px;
+  width: 1px;
+  background: var(--line);
+}
+.sheet-text {
+  display: block;
+  font-size: var(--font-body);
+  line-height: var(--leading-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 350px) {
+  .profile-main { margin: 0 var(--space-sm); }
+  .exam-copy { padding: var(--space-sm) 0 var(--space-sm) var(--space-md); }
+  .tool-icon { width: 96rpx; height: 96rpx; }
+}
+
+/* 短屏将低频操作放在同一行，保留各自独立的点击区。 */
+@media (max-height: 780px) {
+  .account-footer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--space-md); margin-top: var(--space-lg); }
+  .logout-block { min-width: 104px; }
+  .logout-block + .legal-links { margin: 0 0 0 auto; }
+  .service { min-height: 48px; }
+}
+
+@media (max-height: 640px) {
+  .profile { padding-top: var(--space-sm); padding-bottom: var(--space-md); }
+  .learning-tools { margin: var(--space-sm) 0; }
+  .account-footer { margin-top: var(--space-sm); }
 }

@@ -1,6 +1,7 @@
 const { blankAnswerText } = require('../utils/fill-blank.js')
 const { formatTimer } = require('./practice-view-data.js')
 const { materialKey } = require('../utils/practice-layout.js')
+const { choiceOptions, choiceBreakdown } = require('./answer-choices.js')
 function projectPractice(session) {
     const data = Object.assign({}, session.state)
     Object.assign(data, readingProgress(session))
@@ -75,17 +76,17 @@ function getQuestionView(question, selectedKeys, revealAnswer) {
       return null
     }
 
-    return Object.assign({ isDocument: !!question.isDocument, revisionId: question.revisionId || '', contentFormat: question.isDocument ? 'DOCUMENT' : question.contentFormat || 'PLAIN_TEXT', presentation: question.presentation || 'STANDARD', codeLanguage: question.codeLanguage || 'text', id: question.id, stem: question.stem, typeText: question.typeText, isShortAnswer: !!question.isShortAnswer, isMultiple: !!question.isMultiple, isFillBlank: !!question.isFillBlank, material: question.material || null, imagePaths: question.imagePaths || [], scoringPoints: revealAnswer ? question.scoringPoints || [] : [], assetIds: question.assetIds || [] }, {
-      options: question.options.map((option) => ({
-        key: option.key,
-        label: option.label,
-        text: option.text,
-        selected: selectedKeys.indexOf(option.key) >= 0,
-        isCorrectOption: revealAnswer ? question.answerKeys.indexOf(option.key) >= 0 : false,
-        isWrongOption:
-          revealAnswer && question.answerKeys.indexOf(option.key) < 0 && selectedKeys.indexOf(option.key) >= 0
-      }))
-    })
+    const options = choiceOptions(question, selectedKeys, revealAnswer)
+    return {
+      isDocument: !!question.isDocument, revisionId: question.revisionId || '',
+      contentFormat: question.isDocument ? 'DOCUMENT' : question.contentFormat || 'PLAIN_TEXT',
+      presentation: question.presentation || 'STANDARD', codeLanguage: question.codeLanguage || 'text',
+      id: question.id, stem: question.stem, typeText: question.typeText, isShortAnswer: !!question.isShortAnswer,
+      isMultiple: !!question.isMultiple, isFillBlank: !!question.isFillBlank, material: question.material || null,
+      imagePaths: question.imagePaths || [], scoringPoints: revealAnswer ? question.scoringPoints || [] : [],
+      assetIds: question.assetIds || [], options,
+      choiceBreakdown: revealAnswer && question.isMultiple && selectedKeys.length ? choiceBreakdown(options) : []
+    }
   }
 
 function overviewGroup(question) {
@@ -128,7 +129,7 @@ function getAnswerText(question, keys) {
     return keys
       .map((key) => {
         const option = question.options.find((item) => item.key === key)
-        return option ? `${key}. ${option.text}` : key
+        return option ? `${option.label || key}. ${option.text}` : key
       })
       .join('  ')
   }

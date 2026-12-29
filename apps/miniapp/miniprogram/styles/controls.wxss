@@ -8,7 +8,7 @@
   box-sizing: border-box;
   min-width: 0;
   width: 100%;
-  min-height: 44px;
+  min-height: var(--touch-min);
   height: auto;
   margin: 0;
   padding: 10px 16px;
@@ -23,16 +23,16 @@
   text-align: center;
   white-space: normal;
   overflow-wrap: anywhere;
-  transition: opacity 100ms ease, background-color 100ms ease;
+  transition: opacity var(--motion-press) ease, background-color var(--motion-press) ease;
 }
 /* WeChat v2 fixes default button width; only width needs higher specificity. */
 .q-button.q-button { width: 100%; }
 .q-button::after { border: 0; }
 .q-button.q-button--primary { background: var(--brand); color: var(--card); }
 .q-button.q-button--danger { background: var(--danger-soft); color: var(--danger); }
-.q-button.q-button--text { width: auto; min-height: 44px; padding: 8px; background: transparent; color: var(--brand); font-size: var(--font-secondary); font-weight: 400; }
+.q-button.q-button--text { width: auto; min-height: var(--touch-min); padding: 8px; background: transparent; color: var(--brand); font-size: var(--font-secondary); font-weight: 400; }
 /* Keep a 44px hit area around the 36px compact visual. */
-.q-button.q-button--compact { width: auto; min-height: 44px; padding: 10px 12px; border: 4px solid var(--card); font-size: var(--font-secondary); line-height: 16px; }
+.q-button.q-button--compact { width: auto; min-height: var(--touch-min); padding: 10px 12px; border: 4px solid var(--card); font-size: var(--font-secondary); line-height: 16px; }
 .q-button.q-button--selected { background: var(--brand-soft); color: var(--brand); border-color: var(--brand); }
 .q-button.q-button--block { width: 100%; }
 .q-button-hover { opacity: .86; }
@@ -43,7 +43,7 @@
   border-color: transparent;
   opacity: 1;
 }
-.q-icon-button { min-width: 44px; min-height: 44px; }
+.q-icon-button { min-width: var(--touch-min); min-height: var(--touch-min); }
 
 .font-small { --reading-size: var(--reading-small); }
 .font-normal { --reading-size: var(--reading-normal); }

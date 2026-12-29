@@ -1,10 +1,18 @@
-var labels = ['单选题', '多选题', '填空题', '判断题', '阅读题', '简答题', 'Markdown 文档']
 function groups(items) {
-  var rows = []
+  // 只为原卷中连续的题型加标题。交错出题时共用一张网格，避免拆出大量短行。
+  var labels = []
   var result = []
-  for (var i = 0; i < labels.length; i++) rows.push({ label: labels[i], items: [] })
-  for (var n = 0; n < items.length; n++) rows[labels.indexOf(items[n].group)].items.push(items[n])
-  for (var j = 0; j < rows.length; j++) if (rows[j].items.length) result.push(rows[j])
+  var current
+  for (var i = 0; i < items.length; i++) {
+    var label = items[i].group
+    if (!current || current.label !== label) {
+      if (!label || labels.indexOf(label) >= 0) return [{ label: '', items: items }]
+      labels.push(label)
+      current = { label: label, items: [] }
+      result.push(current)
+    }
+    current.items.push(items[i])
+  }
   return result
 }
 module.exports.groups = groups

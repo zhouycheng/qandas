@@ -1,0 +1,34 @@
+<view class="res-meta">
+  <text class="res-title">{{practiceTitle}}</text>
+  <view class="res-submission">
+    <block wx:if="{{submitError}}">提交失败</block>
+    <block wx:elif="{{resultSubmitted}}"><view class="res-cloud" aria-hidden="true"></view>已提交</block>
+    <block wx:else>已保存到本机</block>
+  </view>
+</view>
+<view class="res-stats">
+  <view class="res-metrics">
+    <view>
+      <text>{{objectiveCount ? (objectiveCount === total ? '正确率' : '客观正确率') : '完成率'}}</text>
+      <view class="res-value res-rate">{{reviewSummary.rate}}<text wx:if="{{reviewSummary.rate !== '—'}}" class="res-percent">%</text></view>
+    </view>
+    <view>
+      <text>{{documentCount === total ? '已读篇数' : (documentCount ? '已完成' : '已答题数')}}</text>
+      <view class="res-value">{{total - unansweredCount}}<text class="res-denominator"> / {{total}}</text></view>
+    </view>
+    <view>
+      <text>{{documentCount ? '学习用时' : '答题用时'}}</text>
+      <view class="res-value res-elapsed">{{reviewSummary.elapsed}}</view>
+    </view>
+  </view>
+  <view class="res-legend">
+    <view wx:for="{{reviewSummary.segments}}" wx:key="status" class="res-legend-item">
+      <view class="res-dot res-{{item.status}}"></view>{{item.label}}<text class="res-count">{{item.count}}</text>
+    </view>
+  </view>
+  <view class="res-bar" aria-hidden="true">
+    <block wx:for="{{reviewSummary.segments}}" wx:key="status">
+      <view wx:if="{{item.count}}" class="res-segment res-{{item.status}}" style="flex:{{item.count}}"></view>
+    </block>
+  </view>
+</view>

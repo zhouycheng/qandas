@@ -2,103 +2,99 @@ const navigation = require('../../utils/navigation.js')
 const { withPageLifecycle } = require('../../utils/page-lifecycle.js')
 const { StatsViewModel } = require('../../viewmodels/stats-viewmodel.js')
 const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
-/**
- * 复盘页（路由仍是 page/stats/index，tabBar 文案叫「复盘」）。
- * 只读汇总，不产生任何写副作用。
- */
+const { refreshFeedbackSummary } = require('../../repositories/remote-data-repository.js')
+
 Page(withPageLifecycle({
   customHeader: true,
   data: StatsViewModel.getInitialData(),
 
   onLoad() {
-    this.viewModel = new StatsViewModel({
-      storage: createWxStorageAdapter()
-    })
+    this.viewModel = new StatsViewModel({ storage: createWxStorageAdapter() })
   },
 
-  // tab 页每次切回来都重新汇总，保证练习后的数据即时可见
   onShow() {
-    if (!this.viewModel) {
-      return
-    }
-
-    this.syncTabBar()
-    // 底栏是四个 tab 共用的一条实例：别的页开着弹层切过来时可能还是隐藏态，这里兜底恢复
+    if (!this.viewModel) return
+    const tabBar = this.getTabBar && this.getTabBar()
+    if (tabBar && tabBar.setSelected) tabBar.setSelected('page/stats/index')
     this.applyViewModelResult(this.viewModel.load())
     this.applyViewModelResult(this.viewModel.refreshRemote())
   },
 
-  /** 自定义 tabBar 不会自动跟随页面切换，选中态要由页面主动同步 */
-  syncTabBar() {
-    if (typeof this.getTabBar !== 'function') {
-      return
-    }
-
-    const tabBar = this.getTabBar()
-
-    if (tabBar && typeof tabBar.setSelected === 'function') {
-      tabBar.setSelected('page/stats/index')
-    }
-  },
-
-
-  /** 切换区间：只重算三个数字与趋势图，热力图和身份不重算 */
   handleRangeTap(e) {
-    if (!this.viewModel || this.data.requiresLogin) {
-      return
-    }
-
-    this.applyViewModelResult(this.viewModel.setRange(e.currentTarget.dataset.value))
-    this.applyViewModelResult(this.viewModel.refreshRemote())
+    if (!this.viewModel || this.data.requiresLogin) return
+    const result = this.viewModel.setRange(e.currentTarget.dataset.value)
+    if (!result) return
+    this.applyViewModelResult(result)
+    return this.applyViewModelResult(this.viewModel.refreshRemote())
   },
 
-  /**
-   * 错题本 / 收藏本：各是一个独立页面，带 type 参数进去。
-   * 复盘页是 tab 页，navigateTo 会让底栏留在下面 —— 那两个页面不是 tab，这样才符合层级。
-   */
-  handleEntryTap(e) {
-    if (this.data.requiresLogin) return this.handleLoginTap()
-    const url = e.currentTarget.dataset.url
+  handleModeTap(e) {
+    if (!this.viewModel || this.data.requiresLogin) return
+    this.applyViewModelResult(this.viewModel.setMode(e.currentTarget.dataset.value))
+  },
 
-    if (!url) {
-      return
+  handlePracticeTap() {
+    if (!this.data.requiresLogin) navigation.switchTab({ url: '/page/bank-detail/index' })
+  },
+
+  handleTrendTap(e) {
+    this.focusColumn(e.detail && e.detail.x)
+  },
+
+  handleTrendStart(e) {
+    this.gesture = e.touches && e.touches[0]
+  },
+
+  handleTrendMove(e) {
+    const start = this.gesture, point = e.touches && e.touches[0]
+    if (!start || !point) return
+    const dx = Math.abs(point.clientX - start.clientX)
+    const dy = Math.abs(point.clientY - start.clientY)
+    if (dy > dx && dy > 8) this.gesture = null
+    else if (dx > 8) this.focusColumn(point.clientX)
+  },
+
+  onResize() { this.graphRect = null },
+
+  focusColumn(x) {
+    const bars = this.data.trend.bars
+    if (!Number.isFinite(x) || !bars || !bars.length || this.data.requiresLogin) return
+    const select = rect => {
+      if (!rect || !rect.width || this.data.trend.bars !== bars || this._pageUnloaded) return
+      this.graphRect = rect
+      const index = Math.floor((x - rect.left) * bars.length / rect.width)
+      const focus = Math.max(0, Math.min(bars.length - 1, index))
+      if (focus !== this.data.trend.focus) this.setData({ 'trend.focus': focus })
     }
+    if (this.graphRect) select(this.graphRect)
+    else this.createSelectorQuery().select('.graph').boundingClientRect(select).exec()
+  },
 
-    navigation.navigateTo({ url })
+  handleRecordsTap() {
+    if (this.data.requiresLogin) return this.handleLoginTap()
+    navigation.navigateTo({ url: '/page/practice-records/index' })
   },
 
   handleLoginTap() { navigation.navigateTo({ url: '/page/login/index' }) },
 
-  // 下拉刷新重新读取学习统计。
   getRefreshError() { return this.data.statsError || '' },
   onPullDownRefresh() {
-    if (!this.viewModel) {
-      wx.stopPullDownRefresh()
-      return
-    }
-
-    return Promise.all([this.applyViewModelResult(this.viewModel.refreshRemote({ force: true })), require('../../repositories/remote-data-repository.js').refreshFeedbackSummary(this.viewModel.storage)])
+    if (!this.viewModel || this.data.requiresLogin) return
+    return Promise.all([this.handleRetryLoad(), refreshFeedbackSummary(this.viewModel.storage)])
   },
 
-  handleRetryLoad() { return this.applyViewModelResult(this.viewModel.refreshRemote({ force: true })) },
+  handleRetryLoad() {
+    if (!this.viewModel || this.data.requiresLogin) return
+    const pending = this.viewModel.refreshRemote({ force: true })
+    this.applyViewModelResult(this.viewModel.load())
+    return this.applyViewModelResult(pending)
+  },
 
   applyViewModelResult(result) {
     if (result && typeof result.then === 'function') {
-      return result.then((value) => this.applyViewModelResult(value)).catch((error) => wx.showToast({ title: error.message || '请求失败', icon: 'none' }))
+      return result.then(value => this.applyViewModelResult(value))
+        .catch(error => wx.showToast({ title: error.message || '请求失败', icon: 'none' }))
     }
-    if (!result) {
-      return
-    }
-
-    if (result.data) {
-      this.setData(result.data)
-    }
-
-    if (result.command && result.command.type === 'toast') {
-      wx.showToast({
-        title: result.command.title || '操作完成',
-        icon: 'none'
-      })
-    }
+    if (result && result.data) this.setData(result.data)
   }
 }))

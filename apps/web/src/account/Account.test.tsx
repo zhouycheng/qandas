@@ -59,7 +59,7 @@ it('预设管理支持单独保存练习模式，重置阅读设置不会覆盖�
   fireEvent.click(screen.getByText('新建预设'))
   fireEvent.change(screen.getByLabelText('预设名称'), { target: { value: '期末模拟' } })
   fireEvent.click(screen.getByText('模拟考'))
-  fireEvent.click(screen.getByLabelText('全部'))
+  expect((screen.getByLabelText('全部') as HTMLInputElement).checked).toBe(true)
   fireEvent.change(screen.getByLabelText('答题时间'), { target: { value: 45 } })
   fireEvent.click(screen.getByText('添加预设'))
   fireEvent.click(await screen.findByText('期末模拟'))

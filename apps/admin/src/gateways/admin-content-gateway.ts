@@ -1,6 +1,6 @@
 import type { PackageRequest, PackageResult } from '../types/bank-package'
 import type { TestAccount, TestAccountInput, TestAccountCredentials, TestAccountQuery } from '../types/operations'
-import type { BankPublicationStatus, Chapter, College, CollegeQuery, CreateCollegeInput, CreateMajorInput, CreateQuestionBankInput, CreateQuestionInput, CreateSubjectInput, DashboardSummary, DirectorySummary, Major, MajorQuery, Page, PageQuery, PublicationCheck, Question, QuestionBank, QuestionBankQuery, QuestionQuery, Subject, SubjectQuery, UpdateCollegeInput, UpdateMajorInput, UpdateQuestionBankInput, UpdateQuestionInput, UpdateSubjectInput } from '../types/admin'
+import type { BankOrder, BankPublicationStatus, Chapter, College, CollegeQuery, CreateCollegeInput, CreateMajorInput, CreateQuestionBankInput, CreateQuestionInput, CreateSubjectInput, DashboardSummary, DirectorySummary, Major, MajorQuery, Page, PageQuery, PublicationCheck, Question, QuestionBank, QuestionBankQuery, QuestionQuery, Subject, SubjectQuery, UpdateCollegeInput, UpdateMajorInput, UpdateQuestionBankInput, UpdateQuestionInput, UpdateSubjectInput } from '../types/admin'
 import type { StudentFeedback, UserStatus, ActivityQuery, ActivitySummary, RankingRow, AdminAccount, AdminAccountInput, AdminLogin, Announcement, AnnouncementInput, LogQuery, ManagedUser, OperationLog, SecuritySettings, UpdateManagedUserInput, UserQuery } from '../types/operations'
 
 import type { OnlineQuery, OnlineUsers, SyncSnapshot, SystemHealth, StreamStatus } from '../types/monitoring'
@@ -76,6 +76,9 @@ export interface AdminContentGateway {
   getSubject(id: string): Promise<Subject>
   createSubject(input: CreateSubjectInput): Promise<Subject>
   updateSubject(id: string, input: UpdateSubjectInput): Promise<Subject>
+  getBankOrder(subjectId: string): Promise<BankOrder>
+  reorderBanks(subjectId: string, ids: string[], expectedSnapshot: string): Promise<void>
+  deleteSubject(id: string, expectedVersion: number, expectedSnapshot: string): Promise<void>
   listQuestionBanks(query?: QuestionBankQuery): Promise<Page<QuestionBank>>
   getQuestionBank(id: string): Promise<QuestionBank>
   createQuestionBank(input: CreateQuestionBankInput): Promise<QuestionBank>

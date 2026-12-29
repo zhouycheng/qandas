@@ -12,6 +12,7 @@ class QuestionBank {
     var name: String = ""
     var description: String = ""
     var deletedAt: Instant? = null
+    var displayOrder: Int? = null
     var textbook: String = ""
     var status: String = "ACTIVE"
     var publicationStatus: String = "DRAFT"

@@ -1,5 +1,5 @@
 import { inlineImageIds } from '@qanda/content-format'
-import { gradeBlanks, summary } from 'virtual:practice-core'
+import { gradeBlanks, orderedItems, summary } from 'virtual:practice-core'
 import type { Answer, Assessment, Feedback, Grading, Item, Mode, Outcome, PracticeOptions, PracticeRecord, SessionState, Summary } from './types'
 
 export interface Writer {
@@ -101,18 +101,23 @@ export function getRules(snapshot: Snapshot) {
   return rules
 }
 
+function validIndex(index: number, items: Item[]) {
+  return Number.isInteger(index) && index >= 0 && index < items.length
+}
+
 export function initialState(snapshot: Snapshot, guest: boolean, options?: PracticeOptions): SessionState {
   const c = snapshot.configuration
   const mode = c.mode || (c.order === 'RANDOM' ? 'practice' : 'order')
-  const items = snapshot.items.map(item => ({ ...item,
+  const items = orderedItems(snapshot.items).map(item => ({ ...item,
     revealed: item.question.type === 'MARKDOWN' || mode === 'view' || snapshot.status === 'SUBMITTED' ||
       (item.confirmed && snapshot.feedback === 'IMMEDIATE' && item.question.type !== 'SHORT_ANSWER')
   }))
+  const index = snapshot.currentIndex ?? 0
   const title = options?.title || snapshot.title || items[0]?.question.questionBankName || '题库练习'
   return {
     id: snapshot.id, questionBankId: snapshot.questionBankId, title, mode,
     guest, totalQuestions: items.length, items, feedback: snapshot.feedback,
-    currentIndex: snapshot.currentIndex ?? 0, durationSeconds: snapshot.durationSeconds ?? 0,
+    currentIndex: validIndex(index, items) ? index : 0, durationSeconds: snapshot.durationSeconds ?? 0,
     timeLimitSeconds: c.timeLimitSeconds, favoriteQuestionIds: snapshot.favoriteQuestionIds || [],
     createdAt: snapshot.createdAt, answeredCount: items.filter(isComplete).length,
     status: snapshot.status ?? 'IN_PROGRESS', summary: null,
@@ -163,6 +168,9 @@ export function applyProgress(s: SessionState, p: Progress, rules: Map<string, G
     return confirmed && s.feedback === 'IMMEDIATE' && item.question.type !== 'SHORT_ANSWER'
       ? reveal(next, rules.get(item.itemId)!) : next
   })
-  return { ...s, items, currentIndex: p.currentIndex, durationSeconds: p.durationSeconds,
+  // 本机完整草稿的游标指向保存时的数组，旧版可能按乱序响应保存，需跟随条目回到原卷位置。
+  const cursor = p.items.length === items.length && validIndex(p.currentIndex, items) ? p.items[p.currentIndex] : undefined
+  const index = cursor ? items.findIndex(item => item.itemId === cursor.itemId) : p.currentIndex
+  return { ...s, items, currentIndex: validIndex(index, items) ? index : s.currentIndex, durationSeconds: p.durationSeconds,
     answeredCount: items.filter(isComplete).length }
 }

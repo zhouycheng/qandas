@@ -10,6 +10,10 @@
 
 管理端通过 `AdminContentGateway → HttpAdminContentGateway` 调用 `/api/v1`。版本检查、幂等键、固定设备写凭据、不可变修订、确认序号与交卷屏障沿用现有协议。异步进度返回 202 后保留本机命令，收到 COMMITTED 回执才清理对应序号。
 
+按 `subjectId` 读取 `GET /question-banks` 时保留服务端返回的课程内顺序。管理端 `GET /admin/question-banks` 支持可选的 `sort` 参数，取值为 `NAME_ASC`、`NAME_DESC`、`COUNT_ASC`、`COUNT_DESC`、`STATUS_ASC`、`STATUS_DESC`。状态升序依次为草稿、已发布、已下架、已归档。
+
+管理端先用 `GET /admin/subjects/{id}/bank-order` 读取完整清单和 `snapshot`，再用 `PUT` 提交 `expectedSnapshot` 与重新排序的全部 `ids`。删除已停用课程时，`DELETE /admin/subjects/{id}` 通过查询参数提交课程的 `expectedVersion`。课程下有题库时还必须提交已确认清单的 `expectedSnapshot`。遇到 `409` 需重新读取并确认。
+
 ## 写入检测与注销
 
 用户提交的昵称、头像、反馈及缺课需求使用绑定当前会话、对象、内容摘要和业务版本的检测结果，写入引用 `X-Content-Safety-Request`。小程序通过新鲜微信 code 建立独立检测上下文。待检测媒体仅允许临时受限取件，检测通过后才保存。接口路径和 DTO 见下表及[内容安全](content-safety.md)。
@@ -68,6 +72,9 @@
 | `POST /api/v1/admin/subjects` | `Catalog_createSubject_POST` | 管理员会话 |
 | `GET /api/v1/admin/subjects/{id}` | `Catalog_adminSubject_GET` | 管理员会话 |
 | `PUT /api/v1/admin/subjects/{id}` | `Catalog_updateSubject_PUT` | 管理员会话 |
+| `DELETE /api/v1/admin/subjects/{id}` | `Catalog_deleteSubject_DELETE` | 管理员会话 |
+| `GET /api/v1/admin/subjects/{id}/bank-order` | `Catalog_bankOrder_GET` | 管理员会话 |
+| `PUT /api/v1/admin/subjects/{id}/bank-order` | `Catalog_reorderBanks_PUT` | 管理员会话 |
 | `GET /api/v1/colleges` | `Catalog_colleges_GET` | 公开或可选登录 |
 | `GET /api/v1/colleges/{id}/majors` | `Catalog_majors_GET` | 公开或可选登录 |
 | `GET /api/v1/subjects` | `Catalog_subjects_GET` | 公开或可选登录 |
@@ -116,7 +123,8 @@
 
 | 方法与路径 | operationId | 访问凭据 |
 | --- | --- | --- |
-| `DELETE /api/v1/me/favorites` | `Discovery_clearFavorites_DELETE` | 用户会话、幂等键 |
+| `DELETE /api/v1/me/favorites` | `Discovery_clearFavorites_DELETE` | 用户会话、幂等键（兼容旧版） |
+| `DELETE /api/v1/me/subjects/{subjectId}/favorites` | `Discovery_clearSubjectFavorites_DELETE` | 用户会话、幂等键 |
 | `GET /api/v1/me/favorites` | `Discovery_favorites_GET` | 用户会话 |
 | `DELETE /api/v1/me/favorites/{id}` | `Discovery_unfavorite_DELETE` | 用户会话 |
 | `PUT /api/v1/me/favorites/{id}` | `Discovery_favorite_PUT` | 用户会话 |
@@ -163,7 +171,8 @@
 | `GET /api/v1/me/statistics` | `Learning_summary_GET` | 用户会话 |
 | `GET /api/v1/me/statistics/days` | `Learning_days_GET` | 用户会话 |
 | `GET /api/v1/me/wrong-questions` | `Learning_wrong_GET` | 用户会话 |
-| `DELETE /api/v1/me/wrong-questions` | `Learning_clearWrongBook_DELETE` | 用户会话 |
+| `DELETE /api/v1/me/wrong-questions` | `Learning_clearWrongBook_DELETE` | 用户会话、幂等键（兼容旧版） |
+| `DELETE /api/v1/me/subjects/{subjectId}/wrong-questions` | `Learning_clearSubjectWrongBook_DELETE` | 用户会话、幂等键 |
 
 ### monitoring
 

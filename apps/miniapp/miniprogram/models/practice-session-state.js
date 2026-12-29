@@ -102,7 +102,7 @@ function serializeSession(rawSession) {
       }
 
       return {
-        questionId: answer.questionId || questionIds[index],
+        questionId: answer.questionId || questionIds[questionOrder[index]],
         selectedKeys: Array.isArray(answer.selectedKeys) ? answer.selectedKeys.slice() : [],
         ...(typeof answer.text === 'string' ? { text: answer.text } : {}),
         ...(Array.isArray(answer.blanks) ? { blanks: answer.blanks.map(value => String(value || '').slice(0, 500)) } : {}),
@@ -152,9 +152,7 @@ function normalizeSession(rawSession) {
   const rawOrder = Array.isArray(rawSession.questionOrder) ? rawSession.questionOrder : []
   // 顺序里混进越界或非整数下标会直接把题目列表读乱，这里先过滤再补齐
   const seen = {}
-  const questionOrder = rawOrder.filter((index) => {
-    const value = Number(index)
-
+  const questionOrder = rawOrder.map(Number).filter((value) => {
     if (!Number.isInteger(value) || value < 0 || value >= questionIds.length || seen[value]) {
       return false
     }
@@ -199,7 +197,7 @@ function normalizeSession(rawSession) {
       }
 
       return {
-        questionId: typeof answer.questionId === 'string' && answer.questionId ? answer.questionId : id,
+        questionId: typeof answer.questionId === 'string' && answer.questionId ? answer.questionId : questionIds[questionOrder[index]],
         selectedKeys: Array.isArray(answer.selectedKeys)
           ? answer.selectedKeys.filter((key) => typeof key === 'string')
           : [],

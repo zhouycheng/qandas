@@ -5,8 +5,22 @@
     <if test="scope.questionIds.size > 0">AND q.id IN <foreach collection="scope.questionIds" item="id" open="(" close=")" separator=",">#{id}</foreach></if>
     <if test="scope.chapterIds.size > 0">AND q.chapter_id IN <foreach collection="scope.chapterIds" item="id" open="(" close=")" separator=",">#{id}</foreach></if>
     <if test="scope.selectionKind == 'FAVORITE'">AND EXISTS(SELECT 1 FROM user_favorite f WHERE f.user_id=#{userId} AND f.question_id=q.id)</if>
-    <if test="scope.selectionKind == 'WRONG'">AND EXISTS(SELECT 1 FROM <choose><when test="scope.collectionChip == 'subjective'">self_facts</when><otherwise>facts</otherwise></choose> f WHERE f.question_id=q.id AND f.rn=1 AND <choose><when test="scope.collectionChip == 'subjective'">f.self_assessment</when><otherwise>f.judgment</otherwise></choose>='WRONG')</if>
-    <if test="scope.selectionKind == 'WRONG' and scope.collectionChip != 'subjective' and scope.questionIds.size == 0">AND EXISTS(SELECT 1 FROM totals t WHERE t.question_id=q.id AND t.wrong_count>0)</if>
+    <if test="scope.selectionKind == 'WRONG'">
+      <choose>
+        <when test="scope.collectionChip == 'subjective'">
+          AND EXISTS(SELECT 1 FROM self_facts f WHERE f.question_id=q.id AND f.rn=1 AND f.self_assessment='WRONG')
+        </when>
+        <otherwise>
+          AND (EXISTS(SELECT 1 FROM totals t WHERE t.question_id=q.id AND t.wrong_count>0)
+            <!-- Result review can retry a specific mistake even when automatic collection was disabled. -->
+            <if test="scope.questionIds.size > 0">
+              OR EXISTS(SELECT 1 FROM facts f JOIN question_revision r ON r.id=q.current_revision_id
+                WHERE f.question_id=q.id AND f.rn=1 AND f.judgment='WRONG' AND NOT f.wrong_book_cleared
+                  AND r.type IN ('SINGLE_CHOICE','MULTIPLE_CHOICE','TRUE_FALSE','FILL_BLANK'))
+            </if>)
+        </otherwise>
+      </choose>
+    </if>
     <if test="scope.collectionChip == 'repeat'">AND EXISTS(SELECT 1 FROM totals t WHERE t.question_id=q.id AND t.wrong_count &gt;= 2)</if>
     <if test="scope.collectionChip == 'recent'">AND EXISTS(SELECT 1 FROM facts f WHERE f.question_id=q.id AND f.rn=1 AND f.submitted_at &gt;= now()-interval '7 days')</if>
     <if test="scope.collectionChip == 'pending' or scope.collectionChip == 'practiced'">AND <if test="scope.collectionChip == 'pending'">NOT</if> EXISTS(SELECT 1 FROM practice_item i JOIN practice_session ps ON ps.id=i.session_id WHERE i.question_id=q.id AND ps.user_id=#{userId} AND (ps.status='SUBMITTED' OR (ps.feedback='IMMEDIATE' AND i.confirmed AND i.outcome IN ('CORRECT','WRONG'))) AND i.outcome IN ('CORRECT','WRONG','SELF_RATED','READ'))</if>
@@ -14,13 +28,30 @@
   <sql id="groupId"><choose><when test="scope.selectionKind == 'NORMAL'">coalesce(q.reading_parent_id,q.id)</when><otherwise>q.id</otherwise></choose></sql>
   <sql id="groupIds"><foreach collection="groupIds" item="id" open="(" close=")" separator=",">#{id}</foreach></sql>
   <select id="candidateGroups" resultType="qanda.backend.practice.EligibilityGroupRow">
-    <choose><when test="scope.selectionKind == 'WRONG'"><include refid="qanda.backend.learning.api.ReadContracts.collectionFacts"/>,</when><otherwise>WITH</otherwise></choose> candidates AS(SELECT <include refid="groupId"/> group_id,
+    <!-- A short sequential review should reach the rest of the subject on subsequent attempts. -->
+    <bind name="review" value="scope.selectionKind != 'NORMAL' and scope.order == 'SEQUENTIAL' and scope.collectionChip == 'all' and scope.questionIds.size == 0"/>
+    <bind name="catalogOrder" value="scope.selectionKind == 'NORMAL' and scope.order == 'SEQUENTIAL' and scope.questionIds.size == 0"/>
+    <choose><when test="scope.selectionKind == 'WRONG' or review"><include refid="qanda.backend.learning.api.ReadContracts.collectionFacts"/>,</when><otherwise>WITH</otherwise></choose> candidates AS(SELECT <include refid="groupId"/> group_id,
       coalesce(parent.created_at,q.created_at) group_created,
       <choose><when test="scope.questionIds.size > 0">array_position(ARRAY[<foreach collection="scope.questionIds" item="id" separator=",">CAST(#{id} AS uuid)</foreach>],q.id)</when><otherwise>0</otherwise></choose> requested_position
       FROM active_question q LEFT JOIN question parent ON parent.id=q.reading_parent_id <include refid="eligibleFilter"/>),
     groups AS(SELECT group_id,min(group_created) created_at,min(requested_position) requested_position,count(*) size FROM candidates GROUP BY group_id)
     SELECT group_id id,size,CAST(sum(size) OVER() AS bigint) available_count FROM groups
-    ORDER BY <choose><when test="scope.questionIds.size > 0">requested_position,</when><when test="scope.order == 'RANDOM'">random(),</when></choose>created_at,group_id LIMIT #{limit}
+    <if test="review">LEFT JOIN facts latest ON latest.question_id=groups.group_id AND latest.rn=1</if>
+    <if test="catalogOrder">
+      JOIN question root ON root.id=groups.group_id
+      JOIN question_bank bank ON bank.id=root.bank_id
+      LEFT JOIN chapter ch ON ch.id=root.chapter_id
+    </if>
+    ORDER BY <choose>
+      <when test="scope.order == 'RANDOM'">random(),</when>
+      <when test="scope.questionIds.size > 0">requested_position,</when>
+      <when test="catalogOrder">bank.display_order NULLS LAST,bank.updated_at DESC,bank.id,ch.sort_order NULLS LAST,</when>
+      <when test="review">
+        <if test="scope.selectionKind == 'WRONG'">(latest.judgment='CORRECT'),</if>
+        latest.submitted_at ASC NULLS FIRST,
+      </when>
+    </choose>groups.created_at,groups.group_id LIMIT #{limit}
   </select>
   <select id="groupQuestions" resultType="qanda.backend.content.api.QuestionReference">
     <if test="scope.selectionKind == 'WRONG'"><include refid="qanda.backend.learning.api.ReadContracts.collectionFacts"/></if>

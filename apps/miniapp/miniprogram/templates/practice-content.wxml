@@ -27,7 +27,7 @@
   <view wx:if="{{!currentQuestion.isFillBlank && !currentQuestion.isDocument}}" id="layout-module-response" class="pra-module module-response {{editLayout ? 'layout-module' : ''}} {{dragId === 'response' ? 'layout-dragging' : ''}}" style="order: {{layoutRanks.response}};" data-module="response">
     <view class="layout-insert" wx:if="{{editLayout && dragTarget === 'response'}}">松手放在这里</view>
     <view class="layout-drag-surface" wx:if="{{editLayout}}" data-module="response" aria-label="拖动{{moduleLabels.response}}调整顺序" catchtouchstart="{{layoutDrag.start}}"></view>
-    <view class="pra-pane pra-response-pane" style="{{!fixedLayout ? '' : 'height:' + paneHeights.response + 'px;'}}">
+    <view class="pra-pane pra-response-pane {{currentQuestion.isShortAnswer ? '' : 'pra-choice-pane'}}" style="{{!fixedLayout ? '' : 'height:' + paneHeights.response + 'px;'}}">
       <scroll-view class="pra-pane-scroll" scroll-y="{{(fixedLayout) && (!currentQuestion.isShortAnswer || shouldRevealAnswer)}}" enhanced bounces="{{false}}" show-scrollbar="{{false}}" scroll-top="{{paneScroll.response}}" data-pane="response" bindscroll="onPaneScroll">
         <view class="pra-pane-content {{currentQuestion.isShortAnswer ? (shouldRevealAnswer ? 'pra-short-review' : 'pra-textarea-content') : 'pra-options-content'}}" style="{{fixedLayout && !currentQuestion.isShortAnswer ? 'min-height:' + paneHeights.response + 'px;' : ''}}" data-pane="response">
 <include src="./practice-response.wxml" />

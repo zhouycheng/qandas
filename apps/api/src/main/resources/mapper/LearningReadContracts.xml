@@ -20,9 +20,14 @@
       WHERE s.user_id=#{userId} AND (s.status='SUBMITTED' OR (${immediate} AND s.feedback='IMMEDIATE' AND i.confirmed AND i.outcome IN ('CORRECT','WRONG'))) AND i.outcome IN ('CORRECT','WRONG','SELF_RATED','READ')
       <if test="_parameter.containsKey('pendingFactIds')">AND i.question_id IN <foreach collection="pendingFactIds" item="id" open="(" close=")" separator=",">#{id}</foreach></if>
     ), totals AS (
-      SELECT question_id,count(*) FILTER(WHERE NOT wrong_book_cleared AND judgment='CORRECT') right_count,
-        count(*) FILTER(WHERE NOT wrong_book_cleared AND judgment='WRONG' AND wrong_book_member) wrong_count
-      FROM facts GROUP BY question_id
+      <!-- Keep historical scores when a formerly objective question is rewritten as a document or essay. -->
+      SELECT f.question_id,count(*) FILTER(WHERE NOT wrong_book_cleared AND judgment='CORRECT') right_count,
+        CASE WHEN bool_or(wrong_book_member) AND EXISTS (
+          SELECT 1 FROM question q JOIN question_revision r ON r.id=q.current_revision_id
+          WHERE q.id=f.question_id AND r.type IN ('SINGLE_CHOICE','MULTIPLE_CHOICE','TRUE_FALSE','FILL_BLANK')
+        ) THEN count(*) FILTER(WHERE NOT wrong_book_cleared AND judgment='WRONG' AND wrong_book_member)
+          ELSE 0 END wrong_count
+      FROM facts f GROUP BY f.question_id
     ), self_facts AS (
       SELECT i.question_id,'SELF_RATED' judgment,CASE WHEN NOT i.wrong_book_cleared THEN i.self_assessment END self_assessment,s.submitted_at,
         row_number() OVER(PARTITION BY i.question_id ORDER BY s.submitted_at DESC,s.id DESC) rn

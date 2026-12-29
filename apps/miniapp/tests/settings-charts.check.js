@@ -4,7 +4,7 @@
  *
  * 覆盖三件容易「看起来对、其实没接上」的事：
  *   1. 偏好开关是否真的改变了答题行为（而不是只存了值）；
- *   2. 每日日志的数据是否能一路走到统计页的图表 SVG；
+ *   2. 每日日志的数据是否能一路走到复盘页的柱状图；
  *   3. 未开放的选项（发音音色）是否真的不改数据。
  */
 const path = require('path')
@@ -13,10 +13,10 @@ const MINIPROGRAM = path.resolve(__dirname, '../miniprogram')
 const base64Utils = require(path.join(MINIPROGRAM, 'utils/base64.js'))
 const preferenceUtils = require(path.join(MINIPROGRAM, 'utils/preferences.js'))
 const dailyLogUtils = require(path.join(MINIPROGRAM, 'utils/daily-log.js'))
-const chartSvg = require(path.join(MINIPROGRAM, 'utils/chart-svg.js'))
+const { trendWindow } = require('../miniprogram/utils/stats-period.js')
+const { metrics, performance, trend } = require('../miniprogram/models/stats-presentation.js')
 const { SettingsViewModel } = require(path.join(MINIPROGRAM, 'viewmodels/settings-viewmodel.js'))
 const { StatsViewModel } = require(path.join(MINIPROGRAM, 'viewmodels/stats-viewmodel.js'))
-const { PracticeViewModel } = require(path.join(MINIPROGRAM, 'viewmodels/practice-viewmodel.js'))
 
 const results = []
 
@@ -192,51 +192,46 @@ function checkDailyLog() {
     Object.keys(pruned).join(','))
 }
 
-// ---------- 四、图表 SVG ----------
-function checkChartSvg() {
-  const points = [
-    { value: 2, label: '周一' },
-    { value: 5, label: '周二' },
-    { value: 1, label: '周三' }
-  ]
-  const trend = chartSvg.buildAreaTrendSvg(points)
-
-  assert('图表 - 趋势图输出合法 SVG',
-    trend.indexOf('<svg') === 0 && trend.indexOf('</svg>') === trend.length - 6)
-  assert('图表 - SVG 仅绘制图形，日期使用原生文字', !trend.includes('<text'))
-  assert('图表 - 趋势图少于两点不出图',
-    chartSvg.buildAreaTrendSvg([]) === '' && chartSvg.buildAreaTrendSvg([{ value: 3 }]) === '')
-
-  const uri = chartSvg.toDataUri(trend)
-
-  assert('图表 - dataURI 前缀正确', uri.indexOf('data:image/svg+xml;base64,') === 0)
-  assert('图表 - dataURI 可还原为原 SVG',
-    Buffer.from(uri.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8') === trend)
-  assert('图表 - XML 特殊字符被转义',
-    chartSvg.escapeXml('a<b&"c') === 'a&lt;b&amp;&quot;c')
-
-  const heat = chartSvg.buildHeatmapSvg({
-    columns: [[{ level: 0 }, { level: 4 }, null, null, null, null, null]],
-    months: [{ col: 0, text: '10月' }]
-  })
-
-  assert('图表 - 热力图输出 SVG，月份使用原生文字',
-    heat.indexOf('<svg') === 0 && !heat.includes('<text'))
-  assert('图表 - 热力图忽略未来空格子',
-    (heat.match(/<rect /g) || []).length === 2)
-  assert('图表 - 空热力图不出图', chartSvg.buildHeatmapSvg({ columns: [] }) === '')
-
-  const vm = new StatsViewModel({ storage: createMemoryStorage() })
-  const days = dailyLogUtils.getRecentDays({}, 182, TODAY).map(day => Object.assign({}, day, { answered: 1 }))
-  vm.cache = { days }
-  const activity = vm.buildActivity(days)
-  assert('图表 - 热力图提供原生月份与边界位置', activity.labels.length >= 6 && activity.labels.every(label => label.left >= 0 && label.left <= 100))
-  for (const count of [7, 30]) {
-    const result = vm.buildTrend({ value: count + 'd', days: count })
-    assert('图表 - ' + count + ' 天原生轴保留首尾', result.labels[0].left === 0 && result.labels.at(-1).left === 100)
-    assert('图表 - ' + count + ' 天末尾标签保持间距', result.labels.at(-1).left - result.labels.at(-2).left >= 10)
+// ---------- 四、复盘柱状图与统计口径 ----------
+function checkCharts() {
+  const now = Date.parse('2026-12-31T16:00:00Z')
+  const week = trendWindow('WEEK', now), month = trendWindow('MONTH', now), all = trendWindow('ALL', now)
+  assert('复盘 - 北京时间跨年含今天', week.startDate === '2026-12-26' && week.endDateExclusive === '2027-01-02' && week.count === 7)
+  assert('复盘 - 北京时间零点前一天', trendWindow('WEEK', now - 1).endDateExclusive === '2027-01-01')
+  assert('复盘 - 近 30 天为滚动范围', month.count === 30 && month.startDate === '2026-12-03')
+  assert('复盘 - 累计趋势含本月和之前五个自然月', all.startDate === '2026-08-01' && all.endDateExclusive === '2027-01-02')
+  const log = {
+    '2026-07-31': { answered: 100 }, '2026-08-01': { answered: 1 },
+    '2026-12-03': { answered: 2 }, '2026-12-26': { answered: 3, seconds: 45 },
+    '2026-12-30': { seconds: 5 }, '2026-12-31': { answered: 4, seconds: 3600 },
+    '2027-01-01': { answered: 4, seconds: 90 }, '2027-01-02': { answered: 99 }
   }
-  assert('图表 - 没有答题时清空日期标签', vm.renderTrend([{ value: 0, label: '今天' }]).labels.length === 0)
+  const daily = trend(log, 'WEEK', 'answered', now)
+  assert('复盘 - 每日一柱，空缺日保持为零', daily.bars.length === 7 && daily.bars[0].date === '12/26' && daily.bars[1].height === 0)
+  assert('复盘 - 含仅记录时长的学习日', daily.activeDays === 4)
+  assert('复盘 - 默认聚焦最近峰值', daily.focus === 6 && daily.bars[6].date === '今天' && daily.bars[6].amount === '4')
+  assert('复盘 - 刻度和柱高匹配', daily.ticks.at(-1) === 0 && daily.bars[0].height === 300 / daily.ticks[0])
+  const dense = trend(log, 'MONTH', 'answered', now)
+  const labels = dense.bars.filter(bar => bar.showDate)
+  assert('复盘 - 30 天保留各日柱和首尾日期', dense.bars.length === 30 && labels.length === 5 && labels[0].date === '12/3' && labels.at(-1).date === '今天')
+  const cumulative = trend(log, 'ALL', 'answered', now)
+  assert('复盘 - 跨年按月汇总', cumulative.bars.map(b => b.date).join() === '8月,9月,10月,11月,12月,1月' &&
+    cumulative.bars.map(b => b.amount).join() === '1,0,0,0,9,4')
+  const duration = trend(log, 'ALL', 'duration', now)
+  assert('复盘 - 时长保留非零小数', duration.unit === '小时' && duration.bars.at(-1).amount === '<0.1')
+  assert('复盘 - 分钟刻度', trend({ '2027-01-01': { seconds: 90 } }, 'WEEK', 'duration', now).bars.at(-1).amount === '1.5')
+  const seconds = trend({ '2027-01-01': { seconds: 1 } }, 'WEEK', 'duration', now)
+  assert('复盘 - 仅一秒也能显示', seconds.unit === '秒' && seconds.ticks.join() === '1,0' && seconds.bars.at(-1).height === 100)
+  assert('复盘 - 没有答题记录时不绘制虚构柱子', trend({}, 'WEEK', 'answered', now).bars.length === 0)
+  const stats = { answerAttemptCount: 11, distinctQuestionCount: 8, objectiveAnsweredCount: 8, objectiveCorrectCount: 6, selfRatedCorrectCount: 3, durationSeconds: 36000, practiceCount: 2 }
+  const summary = performance(stats)
+  assert('复盘 - 客观正确率排除主观题', summary.accuracy === '75%' && summary.correct === 6 && summary.wrong === 2 && summary.mastered === 3)
+  assert('复盘 - 无客观题与全错分别展示', performance({}).accuracy === '—' && performance({ objectiveAnsweredCount: 2 }).accuracy === '0%')
+  assert('复盘 - 答题次数和不同题数分开统计', metrics(stats)[0].value === 11 && summary.distinct === 8 && metrics(stats)[2].value === 2)
+  assert('复盘 - 时长单位自适应', metrics(stats)[1].unit === '小时' && metrics({ durationSeconds: 40 })[1].unit === '秒')
+  const initial = StatsViewModel.getInitialData()
+  const markup = require('node:fs').readFileSync(path.join(MINIPROGRAM, 'page/stats/index.wxml'), 'utf8')
+  assert('复盘 - 移除热力图及错题、收藏入口', !initial.activity && !initial.entries && !/热力图|学习活动|错题本|收藏本|wrong-book/.test(markup))
 }
 
 // ---------- 五、设置页 ViewModel ----------
@@ -286,45 +281,11 @@ function checkSettingsViewModel() {
 
 }
 
-// ---------- 六、统计页 ViewModel ----------
-function seedPractice(storage, options) {
-  const config = options || {}
-  const vm = new PracticeViewModel({ storage })
-
-  vm.load({ subjectId: config.subjectId || 'subject-chinese', bankId: config.bankId || 'chinese-ch001', mode: 'order' })
-
-  // 自动化跑得比人快，真实用时会接近 0 秒；把时钟往前拨，
-  // 模拟一次「做了若干题」的练习，否则时长与每日日志都不会落盘
-  vm.session.accumulatedMs = (config.seconds || 180) * 1000
-  vm.session.startedAt = Date.now()
-
-  const questions = vm.session.state.questions
-  const wrongFirstN = config.wrongFirstN || 0
-
-  questions.forEach((question, index) => {
-    const correctIndex = question.options.findIndex((option) => question.answerKeys.indexOf(option.key) >= 0)
-    const wrongIndex = question.options.findIndex((option) => question.answerKeys.indexOf(option.key) < 0)
-    const target = index < wrongFirstN && wrongIndex >= 0 ? wrongIndex : correctIndex
-
-    vm.selectOption(target)
-    vm.goNext()
-  })
-
-  vm.forceSubmit()
-  return vm
-}
-
-
-
-
-// ---------- 七、偏好是否真的改变了答题行为 ----------
-
-
 // ---------- 输出 ----------
 checkBase64()
 checkPreferences()
 checkDailyLog()
-checkChartSvg()
+checkCharts()
 checkSettingsViewModel()
 
 

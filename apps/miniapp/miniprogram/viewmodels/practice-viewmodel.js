@@ -41,8 +41,8 @@ class PracticeViewModel {
         this.answerSnapshot = snapshot;
         this.revisionUpdates = snapshot.revisionUpdates || [];
         const quiz = this.online.quiz(snapshot);
-        await vault.hydrate(this.storage, snapshot, quiz.questions, (snapshot.localResult || snapshot.result) && options.review !== '1' ? quiz.questions.map((_, i) => i) : [snapshot.localState && snapshot.localState.currentIndex || snapshot.currentIndex || 0]);
         const restored = this.online.restored(snapshot);
+        await vault.hydrate(this.storage, snapshot, quiz.questions, (snapshot.localResult || snapshot.result) && options.review !== '1' ? quiz.questions.map((_, i) => i) : [restored.currentIndex]);
         const foreignWriter = snapshot.status === 'IN_PROGRESS' && snapshot.writer && snapshot.writer.deviceId && snapshot.writer.deviceId !== this.online.deviceId();
         this.readOnlyReview = !!(options.review === '1' || options.detached === '1' || foreignWriter || snapshot.finishIntent && !snapshot.localResult);
         this.session = new PracticeSession({ quiz, restored, review: this.readOnlyReview, mode: snapshot.configuration && snapshot.configuration.mode || (snapshot.feedback === 'AFTER_FINISH' ? 'test' : (this.routeOptions.mode || 'practice')), feedback: snapshot.feedback,
@@ -77,7 +77,7 @@ class PracticeViewModel {
         }
         this.editingLocked = !this.session.state.isCompleted && !!snapshot.releaseCommand;
         if (this.editingLocked) this.session.pauseStudy();
-        return { data: Object.assign(this.session.getViewData(), { editingLocked: this.editingLocked, loadError: '', writerMessage: '' }), startTimer: this.session.state.isTimed && !this.editingLocked };
+        return { data: Object.assign(this.session.getViewData(), { resultSubmitted: !!snapshot.cloudConfirmed, editingLocked: this.editingLocked, loadError: '', writerMessage: '' }), startTimer: this.session.state.isTimed && !this.editingLocked };
     }
     pauseWriter(message = '') {
         if (!this.session || this.session.state.isCompleted || this.readOnlyReview || !this.online) return null;
@@ -129,7 +129,11 @@ class PracticeViewModel {
         }
         if (!this.session || this.readOnlyReview) return null;
         const pendingResult = this.session.state.isCompleted && this.answerSnapshot && this.answerSnapshot.localResult && !this.answerSnapshot.cloudConfirmed;
-        if (this.session.state.isCompleted && !pendingResult) return null;
+        if (this.session.state.isCompleted && !pendingResult) {
+            // 离开总结页时释放了判题资料。回到前台后重新载入，保留筛选和回顾位置。
+            const items = this.session.state.resultItems;
+            return items && !items.length ? this.resumeStudy() : null;
+        }
         this.pauseWriter();
         try {
             if (this.suspending) await this.suspending;
@@ -184,10 +188,10 @@ class PracticeViewModel {
         const byId = new Map((this.revisionUpdates || []).map(row => [row.questionId, row]));
         const update = byId.get((this.session && this.session.getCurrentBaseQuestion() || {}).id);
         const data = { contentUpdateText: update ? this.session.state.isCompleted || this.readOnlyReview ? '题目已更新' : '题目已有更新，本次练习继续使用开始时的内容' : '', canViewLatest: !!(update && update.available) };
-        if (this.session && this.session.state.isCompleted) {
+        if (this.session && this.session.state.isCompleted && this.session.state.resultItems.length) {
             const items = this.session.state.resultItems.map(item => ({ ...item, contentUpdated: byId.has(item.id), latestAvailable: !!(byId.get(item.id) || {}).available }));
             this.session.state.resultItems = items;
-            this.session.state.filteredResultItems = this.session.state.filteredResultItems.map(item => items.find(row => row.id === item.id));
+            this.session.state.filteredResultItems = this.session.state.filteredResultItems.map(item => items[item.number - 1]);
             Object.assign(data, { resultItems: items, filteredResultItems: this.session.state.filteredResultItems });
         }
         return data;
@@ -199,6 +203,10 @@ class PracticeViewModel {
     }
     observeSaveStatus(listener) {
         return this.online && this.session ? this.online.observeStatus(this.session.meta.sessionId, data => {
+            if (this.session.state.isCompleted) {
+                const snapshot = this.online.get(this.session.meta.sessionId);
+                data.resultSubmitted = !!(snapshot && snapshot.cloudConfirmed);
+            }
             if (this.readOnlyReview && this.session.state.awaitingResult) {
                 const snapshot = this.online.get(this.session.meta.sessionId);
                 if (snapshot && snapshot.result) {
@@ -243,8 +251,8 @@ class PracticeViewModel {
         this.answerSnapshot = snapshot;
         this.revisionUpdates = snapshot.revisionUpdates || [];
         const trialQuiz = trials.quiz(snapshot);
-        await vault.hydrate(this.storage, snapshot, trialQuiz.questions, snapshot.status === 'SUBMITTED' ? trialQuiz.questions.map((_, i) => i) : [snapshot.localState && snapshot.localState.currentIndex || 0]);
         const restored = trials.restored(snapshot);
+        await vault.hydrate(this.storage, snapshot, trialQuiz.questions, snapshot.status === 'SUBMITTED' ? trialQuiz.questions.map((_, i) => i) : [restored.currentIndex]);
         this.session = new PracticeSession({ quiz: trialQuiz, restored, config: snapshot.route, mode: snapshot.route.mode || 'practice', feedback: snapshot.feedback, isTimed: snapshot.configuration && snapshot.configuration.mode ? !!snapshot.configuration.timeLimitSeconds : snapshot.route.duration === '0' ? false : undefined, timeLimitSeconds: snapshot.configuration && snapshot.configuration.timeLimitSeconds, durationMinutes: snapshot.configuration && snapshot.configuration.timeLimitSeconds ? snapshot.configuration.timeLimitSeconds / 60 : Number(snapshot.route.duration) || DEFAULT_TEST_DURATION_MINUTES, preferences: this.repository.getPreferences(this.storage) });
         this.session.reset();
         this.session.restore(restored);
@@ -402,7 +410,9 @@ class PracticeViewModel {
                 return null;
             answer.selfAssessment = value;
             answer.isCorrect = false;
+            const filter = this.session.state.resultFilter;
             this.session.finish();
+            this.session.setResultFilter(filter);
             if (!this.trial)
                 this.repository.saveSelfAssessment(this.storage, questionId, value);
             this.persistSession(true);
@@ -435,7 +445,9 @@ class PracticeViewModel {
         const result = this.session.toggleFavoriteQuestion();
         if (result && result.saveFavorite) {
             const payload = result.saveFavorite;
-            const saved = payload.value ? this.repository.addQuestionFavorite(this.storage, payload.id) : this.repository.removeQuestionFavorite(this.storage, payload.id);
+            const saved = payload.value
+                ? this.repository.addQuestionFavorite(this.storage, payload.id, this.session.meta.subjectId)
+                : this.repository.removeQuestionFavorite(this.storage, payload.id);
             if (saved && saved.then)
                 return saved.then(() => {
                     if (this.online) {
@@ -554,7 +566,7 @@ class PracticeViewModel {
             return null;
         }
         const question = this.session.state.questions[index];
-        if (this.session.state.isCompleted && question && question.isDocument) return this.createQuestionDetailCommand(question.id);
+        if (this.session.state.isCompleted) return question ? this.createQuestionDetailCommand(question.id) : null;
         return this.navigateQuestion(() => this.session.jumpToQuestion(index));
     }
     /**
@@ -718,7 +730,10 @@ class PracticeViewModel {
             this.online.activeId = this.session.meta.sessionId;
         this.session.resumeStudy();
         if (this.session.state.isCompleted) {
-            const filter = this.session.state.resultFilter; this.session.finish(); this.session.setResultFilter(filter);
+            const filter = this.session.state.resultFilter;
+            this.session.finish();
+            this.session.setResultFilter(filter);
+            this.contentUpdateData();
         } else this.session.showQuestionAtIndex(this.session.state.currentIndex);
         return { data: this.session.getViewData() };
     }

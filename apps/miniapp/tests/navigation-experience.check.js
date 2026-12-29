@@ -70,5 +70,5 @@ assert(!practice.includes('retrySync'), '答题页不再提供手动同步按钮
 assert(!practice.includes('writerMessage'), '答题页不再展示设备协调提示')
 assert.match(practice, /wx:if="{{submitError}}"/)
 assert.match(practice, /bindtap="retrySubmit"/)
-assert.match(head, /isCompleted \? '练习结果'/)
+assert.match(head, /isCompleted \? '练习总结'/)
 console.log(`导航体验自检通过：${app.pages.length} 个页面配置、${app.pages.length - tabs.size} 个二级页、安全区、原生返回和同步异常提示`)

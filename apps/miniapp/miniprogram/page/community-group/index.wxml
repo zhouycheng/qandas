@@ -1,0 +1,12 @@
+<view class="secondary-page">
+  <page-header title="入群二维码" />
+  <view class="community-content">
+    <view class="community-heading">
+      <image class="community-logo" src="/assets/brand/app-icon.jpg" mode="aspectFit" aria-hidden="true" />
+      <text>题小搭用户交流群</text>
+    </view>
+    <text class="community-intro">交流学习心得，反馈问题与建议</text>
+    <community-group id="community-code" detail="{{true}}" />
+  </view>
+</view>
+<include src="../../templates/refresh-status.wxml" />

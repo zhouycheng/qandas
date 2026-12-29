@@ -6,8 +6,10 @@ function generateTheme(selector = '.portal-theme') {
   const variables = Object.entries(tokens.colors).map(([key, value]) => `  --${key}: ${value};`)
   for (const [group, values, unit] of [
     ['font', tokens.fontSizes, 'px'], ['leading', tokens.lineHeights, 'px'],
-    ['space', tokens.spacing, 'rpx'], ['radius', tokens.radii, 'rpx']
+    ['space', tokens.spacing, 'rpx'], ['radius', tokens.radii, 'rpx'],
+    ['motion', tokens.motion, 'ms']
   ]) for (const [key, value] of Object.entries(values)) variables.push(`  --${group}-${key}: ${value}${unit};`)
+  variables.push(`  --touch-min: ${tokens.minTouchSize}px;`)
   for (const [key, value] of Object.entries(tokens.readingSizes)) variables.push(`  --reading-${key}: ${value}px;`)
   variables.push(`  --font-family: ${tokens.fontFamily};`)
   variables.push(`  --font-question: ${tokens.questionFontFamily};`)

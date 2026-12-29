@@ -29,15 +29,18 @@
   box-sizing: border-box;
   background: var(--card);
   border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
-  display: flex;
-  flex-direction: column;
+  /* 标题和图例按内容占位，最后一行只分配剩余高度给原生滚动区。 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  overflow: hidden;
 }
 
 /* 顶部拖动条：只做视觉暗示，不接手势 */
 .panel-grip {
   width: 72rpx;
   height: 8rpx;
-  margin: 0 auto 22rpx;
+  margin: 0 auto 8rpx;
   background: var(--line);
   border-radius: 999rpx;
 }
@@ -46,17 +49,34 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 20rpx;
+  margin-bottom: var(--space-sm);
 }
 
 .panel-title {
   font-size: var(--font-title);
+  line-height: var(--leading-title);
   font-weight: 600;
   color: var(--text-main);
 }
 
+.panel-close.panel-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 var(--touch-min);
+  width: var(--touch-min);
+  height: var(--touch-min);
+  margin: 0 -11px 0 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.panel-close::after { border: 0; }
+.panel-close-image { display: block; width: 20px; height: 20px; }
+
 .panel-stats {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16rpx;
   font-size: var(--font-caption);
@@ -136,8 +156,11 @@
 }
 
 .grid-scroll {
-  flex: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
 .grid {
@@ -162,7 +185,7 @@
   background: var(--card);
   border: 2rpx dashed var(--line);
   box-sizing: border-box;
-  transition: opacity 100ms ease;
+  transition: opacity var(--motion-press) ease;
 }
 
 .cell:nth-child(6n) {
@@ -211,37 +234,7 @@
   background: var(--warning);
 }
 
-.panel-actions {
-  flex: none;
-  padding-top: 20rpx;
-}
-
-.panel-row {
-  display: flex;
-  align-items: center;
-}
-
-.panel-row-single {
-  margin-top: 18rpx;
-}
-
-.panel-btn {
-  flex: 1;
-
-  box-sizing: border-box;
-
-}
-
-.panel-btn + .panel-btn {
-  margin-left: 20rpx;
-}
-
-/* 按压反馈只用 opacity：弹层里的按钮如果加位移，整块面板会跟着视觉抖动 */
-.panel-btn-hover {
-  opacity: 0.86;
-}
-
 .cell-draft { background: var(--warning-soft); border-color: var(--warning); border-style: dashed; }
 .cell-draft .cell-number { color: var(--warning); }
 
-.card-group-title { margin: 16rpx 0 12rpx; color: var(--text-main); font-size: var(--font-secondary); font-weight: 600; }
+.card-group-title { padding: 16rpx 0 12rpx; color: var(--text-main); font-size: var(--font-secondary); font-weight: 600; }

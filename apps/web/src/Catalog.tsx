@@ -10,7 +10,7 @@ import './catalog.css'
 type Configure = (scope: Scope, mode?: Partial<PracticeOptions>, banks?: Bank[]) => void
 type Pending = {id: string; questionBankId: string; status: string; finishIntent?: boolean}
 const modes = [
-  {label:'顺序练习', detail:'按章节顺序，逐题巩固', Icon:ListOrdered, preset:{mode:'practice',order:'order'}},
+  {label:'顺序练习', detail:'顺序出题，逐题巩固', Icon:ListOrdered, preset:{mode:'practice',order:'order'}},
   {label:'随机练习', detail:'打乱题序，查漏补缺', Icon:Shuffle, preset:{mode:'practice',order:'random'}},
   {label:'模拟考试', detail:'限时作答，交卷后看成绩', Icon:Timer, preset:{mode:'test',duration:45,count:'ALL'}},
   {label:'背题模式', detail:'直接查看答案和解析', Icon:BookOpen, preset:{mode:'view'}},
@@ -69,7 +69,8 @@ export function Catalog({ loggedIn, selection, onSelect, configure, onResume, on
   const subjects = useResource(JSON.stringify([loggedIn,filters,id]), signal =>
     allPages<Subject>('/subjects',{...filters,includeProgress:loggedIn || undefined},signal))
   const subject = subjects.value?.find(s => s.id === id) || subjects.value?.[0]
-  const banks = useResource(subject?.id || '', signal => allPages<Bank>('/question-banks',{subjectId:subject!.id,includeProgress:loggedIn || undefined},signal))
+  const banks = useResource(subject ? JSON.stringify([loggedIn,filters,subject.id]) : '', signal =>
+    allPages<Bank>('/question-banks',{...filters,subjectId:subject!.id,includeProgress:loggedIn || undefined},signal))
   const recent = useResource<Pending[]>(loggedIn ? 'online' : 'trial', async signal => loggedIn
     ? (await api<Page<Pending>>('/me/recent-learning?deviceId='+deviceId(),{signal})).items : trialRecords())
   const pending = recent.value?.find(r => r.status === 'IN_PROGRESS' && !r.finishIntent && banks.value?.some(b => b.id === r.questionBankId))

@@ -1,3 +1,4 @@
+@import "../../styles/practice-options.wxss";
 @import "../../styles/list-page.wxss";
 @import "../../styles/settings-detail.wxss";
 .presets-scroll { flex: 1; min-height: 0; height: 0; }
@@ -11,12 +12,8 @@
 .preset-actions .preset-delete { color: var(--danger); }
 .settings-detail.preset-editor { padding: 0; }
 .preset-editor .settings-input { margin-top: var(--space-sm); }
-.preset-choices { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-sm); }
-.preset-choices .q-button { margin: 0; }
-.preset-choices .q-button.preset-choice { width: auto; }
+.preset-editor .config-mode { margin-top: 16px; }
 .preset-editor-actions { display: flex; gap: var(--space-md); }
 .preset-editor-actions .q-button { flex: 1; }
-.preset-choice.selected { color: var(--card); background: var(--brand); }
-.preset-editor .field-label { margin-top: var(--space-lg); }
 .preset-error { display: block; margin-top: var(--space-sm); color: var(--danger); font-size: var(--font-secondary); }
 .preset-list-error { position: fixed; left: var(--space-lg); right: var(--space-lg); bottom: calc(180rpx + env(safe-area-inset-bottom)); }

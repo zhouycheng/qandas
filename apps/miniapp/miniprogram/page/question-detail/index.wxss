@@ -1,4 +1,5 @@
 @import "../../styles/controls.wxss";
+@import "../../styles/answer-choices.wxss";
 .detail-page {
   display: flex;
   flex-direction: column;
@@ -54,55 +55,8 @@
   color: var(--text-main);
 }
 
-.detail-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 20rpx;
-  min-height: 44px;
-  padding: 12rpx 0;
-  margin-top: 8rpx;
-  box-sizing: border-box;
-}
-
-.detail-option.correct .detail-option-label {
-  background: var(--success);
-  color: var(--card);
-}
-
-.detail-option.wrong .detail-option-label {
-  background: var(--danger);
-  color: var(--card);
-}
-
-.detail-option-label {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 56rpx;
-  height: 56rpx;
-  border-radius: 50%;
-  line-height: 1;
-  font-size: var(--font-body);
-  color: var(--text-sub);
-  background: var(--page-bg);
-}
-
-.detail-option-text {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--reading-size, var(--reading-normal));
-  line-height: 1.65;
-  color: var(--text-main);
-}
-
-.detail-option.correct .detail-option-text {
-  color: var(--success);
-}
-
-.detail-option.wrong .detail-option-text {
-  color: var(--danger);
-}
+.detail-option { margin: 8px -10px 0; }
+.detail-option-text { font-size: var(--reading-size, var(--reading-normal)); }
 
 .answer-summary {
   display: flex;

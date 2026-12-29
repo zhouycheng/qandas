@@ -12,8 +12,6 @@
 .layout-editor .pra-module { flex: none; }
 .layout-editor .pra-stem { margin: 0; }
 .layout-editor .pra-meta, .layout-editor .pra-tools { margin: 0; padding: 0; }
-.layout-editor .pra-option { min-height: 80rpx; padding: 16rpx; margin-bottom: 12rpx; }
-.layout-editor .pra-option:last-child { margin-bottom: 0; }
 .layout-editor .pra-material { margin-bottom: 16rpx; padding: 16rpx; }
 .layout-editor .pra-body-pad { display: none; }
 .layout-tip { display: block; margin-bottom: 12rpx; color: var(--text-sub); font-size: var(--font-caption); line-height: var(--leading-caption); text-align: center; }

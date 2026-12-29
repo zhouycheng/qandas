@@ -17,6 +17,21 @@ export interface Facet {
   questionBankId: string
   questionBankName: string
 }
+interface CollectionFacet extends Facet {
+  availableCount: number
+  availableRepeatCount: number
+  availableRecentCount: number
+  availablePracticedCount: number
+}
+export function availableForPractice(facet: CollectionFacet, chip: Chip) {
+  switch (chip) {
+    case 'repeat': return facet.availableRepeatCount
+    case 'recent': return facet.availableRecentCount
+    case 'practiced': return facet.availablePracticedCount
+    case 'pending': return facet.availableCount - facet.availablePracticedCount
+    default: return facet.availableCount
+  }
+}
 export interface CollectionRow extends Facet {
   questionId: string
   type: Question['type']
@@ -30,8 +45,8 @@ export interface CollectionRow extends Facet {
 }
 
 export interface CollectionSummary {
-  facets: Facet[]
-  subjectiveFacets: Facet[]
+  facets: CollectionFacet[]
+  subjectiveFacets: CollectionFacet[]
   total: number
   repeatCount: number
   recentCount: number

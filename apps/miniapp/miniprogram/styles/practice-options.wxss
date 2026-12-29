@@ -1,0 +1,36 @@
+.config-label { display: block; font-size: var(--font-body); font-weight: 600; line-height: var(--leading-body); }
+.config-note { display: block; font-size: var(--font-secondary); line-height: var(--leading-secondary); color: var(--text-sub); }
+.config-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.config-row .config-label { flex: 0 0 72px; font-weight: 400; }
+.config-row .seg-group { flex: 1; margin-top: 0; }
+.mode-rule { margin-top: 12px; }
+.seg-group { display: flex; align-items: stretch; gap: 8px; margin-top: 8px; }
+.config-mode .q-button.seg-chip {
+  flex: 1 1 0;
+  width: auto;
+  min-height: var(--touch-min);
+  padding: 6px 2px;
+  border-radius: var(--radius-tag);
+  background: var(--page-bg);
+  color: var(--practice-body);
+  font-weight: 400;
+  font-size: var(--font-secondary);
+  line-height: var(--leading-secondary);
+}
+.config-mode .q-button.seg-chip.is-active {
+  color: var(--brand-dark);
+  font-weight: 600;
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.config-mode .mode-options .seg-chip { flex-direction: column; gap: 2px; padding: 9px 2px; }
+.mode-name { font-size: var(--font-body); line-height: var(--leading-body); font-weight: 600; }
+.mode-hint { color: var(--text-sub); font-size: var(--font-secondary); line-height: var(--leading-secondary); font-weight: 400; }
+.is-active .mode-hint { color: var(--brand-dark); }
+.config-mode .mode-options .is-active { border-width: 2px; padding: 8px 1px; }
+
+@media (max-width: 355px) {
+  .seg-group { gap: 5px; }
+  .config-row .config-label { flex-basis: 60px; }
+  .mode-hint { font-size: var(--font-caption); }
+}

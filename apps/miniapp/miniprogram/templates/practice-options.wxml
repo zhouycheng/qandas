@@ -1,0 +1,32 @@
+<template name="practice-options">
+  <view class="config-mode">
+    <block wx:if="{{!mockSelection}}">
+      <text class="config-label">答题模式</text>
+      <view class="seg-group mode-options">
+        <button wx:for="{{modeOptions}}" wx:key="value" class="q-button seg-chip {{sheetMode === item.value ? 'is-active' : ''}}"
+          data-value="{{item.value}}" aria-pressed="{{sheetMode === item.value}}" bindtap="handleSheetMode"
+          hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+          <text class="mode-name">{{item.label}}</text>
+          <text class="mode-hint">{{item.description}}</text>
+        </button>
+      </view>
+    </block>
+    <block wx:if="{{sheetMode === 'practice'}}">
+      <view class="config-row">
+        <text class="config-label">查看答案</text>
+        <view class="seg-group feedback-options">
+          <button class="q-button seg-chip {{sheetFeedback === 'IMMEDIATE' ? 'is-active' : ''}}" data-value="IMMEDIATE" bindtap="handleSheetFeedback" aria-pressed="{{sheetFeedback === 'IMMEDIATE'}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">每题确认后</button>
+          <button class="q-button seg-chip {{sheetFeedback === 'AFTER_FINISH' ? 'is-active' : ''}}" data-value="AFTER_FINISH" bindtap="handleSheetFeedback" aria-pressed="{{sheetFeedback === 'AFTER_FINISH'}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">交卷后</button>
+        </view>
+      </view>
+      <view class="config-row">
+        <text class="config-label">出题顺序</text>
+        <view class="seg-group order-options">
+          <button class="q-button seg-chip {{sheetOrder === 'order' ? 'is-active' : ''}}" data-value="order" bindtap="handleSheetOrder" aria-pressed="{{sheetOrder === 'order'}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">按顺序</button>
+          <button class="q-button seg-chip {{sheetOrder === 'random' ? 'is-active' : ''}}" data-value="random" bindtap="handleSheetOrder" aria-pressed="{{sheetOrder === 'random'}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">随机</button>
+        </view>
+      </view>
+    </block>
+    <text wx:else class="config-note mode-rule">{{sheetMode === 'test' ? '随机出题，交卷后统一查看成绩、答案和解析。' : '按题库顺序浏览题目和解析，无需作答，不计时、不计分。'}}</text>
+  </view>
+</template>

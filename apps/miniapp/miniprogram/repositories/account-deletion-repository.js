@@ -9,6 +9,7 @@ function clean(storage, id) {
   const exact = ['qandaReadCache:', 'qandaOnlineLast:', 'qandaOnlineCreate:', 'qandaPracticeRecords:', 'qandaOnlineCompleted:', 'qandaViewClosures:', 'qandaSyncCooldown:v1:', 'qandaPreferences:account:'].map(prefix => prefix + id)
   const keys = storage.keysStrict ? storage.keysStrict() : storage.keys()
   keys.filter(key => exact.includes(key) || prefixes.some(prefix => key.startsWith(prefix))).forEach(key => storage.remove(key))
+  if (storage.collectPracticeParts) storage.collectPracticeParts(id)
   const preview = storage.get('qandaScopePreview')
   if (preview && preview.context === id) storage.remove('qandaScopePreview')
   const marker = storage.get(MARKER + id)

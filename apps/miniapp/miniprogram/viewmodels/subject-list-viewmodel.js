@@ -1,36 +1,61 @@
 const announcementReads = require('../repositories/announcement-reads.js');
+const { announcementItems } = require('./announcements-viewmodel.js');
 const { preparePracticeRoute, routeQuery } = require('../repositories/practice-launch.js');
 const practiceRepository = require('../repositories/practice-repository.js');
 const { summarizeAnswers, summarizeOverallProgress } = require('../utils/practice-progress.js');
 const { buildHomeContent } = require('../utils/home-content.js');
 const { formatStudyDuration } = require('../utils/study-time.js');
+const { defaultPreset, routeForPreset, feedbackLabel } = require('../utils/practice-presets.js');
+const { formatTimer } = require('../models/practice-view-data.js');
 const { buildExamCountdown, selectHomeExam } = require('../utils/exam-countdown.js');
 const questionSearch = require('../utils/question-search.js');
-/**
- * 「我的学习空间」四宫格。
- * 顺序固定为 最近练习 / 模拟考试 / 我的错题 / 我的收藏，与原型一致；
- * `key` 是点击分发的唯一依据，页面不写死中文。
- */
+const MODE_LABELS = { order: '顺序练习', practice: '随机练习', test: '模拟考试', view: '背题' };
+
+function practiceDetail(session, loggedIn) {
+    const mode = MODE_LABELS[session.config && session.config.mode];
+    const modeText = [!loggedIn && '本机试答', mode].filter(Boolean).join(' · ') || '正式练习';
+    const { currentIndex, durationSeconds } = session;
+    const elapsedText = loggedIn && Number.isFinite(durationSeconds) && durationSeconds > 0
+        ? '已用 ' + formatTimer(durationSeconds) : '';
+    // 指示条标记上次停留的位置。跨设备摘要缺少题号时，仅展示已知的总数。
+    const questionCount = Number.isInteger(session.questionCount) && session.questionCount > 0 ? session.questionCount : 0;
+    const currentNumber = Number.isInteger(currentIndex) && currentIndex >= 0 && currentIndex < questionCount ? currentIndex + 1 : 0;
+    const positionText = currentNumber ? `第 ${currentNumber} / ${questionCount} 题` : questionCount ? `共 ${questionCount} 题` : '';
+    return {
+        modeText, elapsedText, questionCount, currentNumber,
+        positionPercent: currentNumber ? Number((currentNumber * 100 / questionCount).toFixed(2)) : null,
+        metaText: [modeText, positionText, elapsedText].filter(Boolean).join(' · ')
+    };
+}
+
+function presetDetail(preferences) {
+    const route = routeForPreset(defaultPreset(preferences));
+    const mode = MODE_LABELS[route.mode];
+    if (route.mode === 'view') return mode + ' · 直接查看答案';
+    if (route.mode === 'test') return mode + (Number(route.duration) ? ' · ' + route.duration + ' 分钟' : ' · 不限时');
+    return mode + ' · ' + feedbackLabel(route);
+}
+
 const STUDY_ENTRIES = [
     {
         key: 'recent',
         label: '练习记录',
-        description: '接着上次的题库继续'
+        description: '回看作答'
     },
     {
         key: 'mock',
         label: '模拟考试',
-        description: '按题量与时长抽一套'
+        description: '限时 45 分钟'
     },
     {
         key: 'wrong',
         label: '我的错题',
-        description: '集中复习答错的题'
+        description: '查漏补缺'
     },
     {
         key: 'favorite',
         label: '我的收藏',
-        description: '收藏后随时回顾'
+        description: '随时回顾'
     }
 ];
 function getInitialSubjectListViewData() {
@@ -44,34 +69,24 @@ function getInitialSubjectListViewData() {
         recentSelectedBankId: '',
         recentSelectedName: '',
         recentHasHistory: false,
+        recentLoaded: false,
         recentLoading: true,
         recentError: '',
         newPracticeLoading: false,
-        home: {
-            greeting: '',
-            dateText: '',
-            advice: '',
-            quote: '',
-            // 封面图由 home-content 按时段给出（早/中/晚三张），初始值只是占位
-            dayPart: 'noon',
-            coverImage: '/assets/home/cover-noon.jpg',
-            wrongCount: 0,
-            studyTimeText: '尚未开始',
-            tip: null
-        },
+        home: {},
         // 倒计时卡：未设置考试时 configured=false，卡片变成「去设置」引导
         exam: buildExamCountdown(null),
         // 四宫格上显示的计数 / 状态徽标
         entries: STUDY_ENTRIES.map((item) => Object.assign({}, item, { badge: '', disabled: false })),
         announcements: [],
-        announcementScrollTop: 0,
-        pinnedAnnouncement: null,
+        unreadAnnouncementCount: 0,
         selectedAnnouncement: null,
         hasAnnouncements: false,
         hasUnreadAnnouncements: false,
         announcementSheetVisible: false,
         // 题目搜索
         searchVisible: false,
+        searchInputValue: '',
         searchKind: '',
         searchKinds: [{ value: '', label: '全部', selected: true }, { value: 'SUBJECT', label: '科目' }, { value: 'BANK', label: '题库' }, { value: 'CHAPTER', label: '章节' }, { value: 'QUESTION', label: '题目' }],
         searchKeyword: '',
@@ -108,7 +123,7 @@ class SubjectListViewModel {
     projectRemote() {
         const data = this.load().data;
         const result = {};
-        ['overall', 'home', 'exam', 'entries', 'announcements', 'pinnedAnnouncement', 'hasAnnouncements', 'hasUnreadAnnouncements', 'lastPractice', 'searchTotalText'].forEach(key => { result[key] = data[key]; });
+        ['overall', 'home', 'exam', 'entries', 'unreadAnnouncementCount', 'hasAnnouncements', 'hasUnreadAnnouncements', 'lastPractice', 'searchTotalText'].forEach(key => { result[key] = data[key]; });
         if (this.repository.getRemoteResourceState) {
             const overview = this.repository.getRemoteResourceState('overview');
             result.overviewLoading = overview.status === 'loading' && !overview.data;
@@ -118,7 +133,9 @@ class SubjectListViewModel {
         return result;
     }
     static getInitialData() {
-        return getInitialSubjectListViewData();
+        const data = getInitialSubjectListViewData();
+        Object.assign(data.home, buildHomeContent({}));
+        return data;
     }
     load() {
         const subjects = this.repository.getSubjectSummaries();
@@ -151,8 +168,7 @@ class SubjectListViewModel {
             studySessionCount: studyTime.sessionCount
         };
         const lastPractice = this.buildLastPractice(progress);
-        const announcements = this.repository.getRemoteAnnouncements ? this.repository.getRemoteAnnouncements(this.storage).map(item => Object.assign({}, item, { dateText: (item.publishAt || item.updatedAt || '').slice(0, 10) })) : [];
-        const preview = this.repository.getRemoteAnnouncementPreview ? this.repository.getRemoteAnnouncementPreview(this.storage) : announcements[0];
+        const announcements = announcementItems(this.storage, this.repository);
         return {
             data: Object.assign(getInitialSubjectListViewData(), {
                 overall: Object.assign({}, overallStats, {
@@ -160,14 +176,14 @@ class SubjectListViewModel {
                     bankCount: overview ? overview.bankCount : subjects.reduce((total, subject) => total + (subject.bankCount || 0), 0)
                 }),
                 home: Object.assign({}, buildHomeContent(summary), {
-                    wrongCount: wrongSummary.pending,
+                    presetDetail: presetDetail(preferences),
+                    wrongCount: wrongSummary.total,
                     studyTimeText: formatStudyDuration(studyTime.totalSeconds)
                 }),
                 exam: selectHomeExam(preferences.examCountdowns),
-                entries: this.buildEntries(lastPractice),
+                entries: this.buildEntries(overview),
                 announcements,
-                hasUnreadAnnouncements: this.hasUnreadAnnouncements(announcements),
-                pinnedAnnouncement: preview && preview.pinned ? preview : null,
+                ...this.announcementCounts(announcements),
                 hasAnnouncements: this.repository.getRemoteAnnouncementTotal ? this.repository.getRemoteAnnouncementTotal(this.storage) > 0 : announcements.length > 0,
                 searchTotalText: overallStats.total > 0 ? `在全部 ${overallStats.total} 道题里查题干与选项` : '输入关键词搜索已发布的题目',
                 lastPractice
@@ -183,35 +199,21 @@ class SubjectListViewModel {
             return {};
         }
     }
-    /**
-     * 四宫格徽标。
-     * 有数字的显示数字（错题 / 收藏 / 最近练习的已答题数），
-     * 没有的留空——空徽标比写「0」更克制，不会让四项看起来都"空"。
-     */
-    buildEntries(lastPractice) {
-        const wrongCount = this.getWrongBookSummary().pending;
-        const favoriteCount = this.getFavoriteCount();
-        const recentAnswered = lastPractice && lastPractice.stats ? lastPractice.stats.answered : 0;
-        return STUDY_ENTRIES.map((item) => {
-            if (item.key === 'wrong') {
-                return Object.assign({}, item, { badge: wrongCount > 0 ? String(wrongCount) : '' });
-            }
-            if (item.key === 'favorite') {
-                return Object.assign({}, item, { badge: favoriteCount > 0 ? String(favoriteCount) : '' });
-            }
-            if (item.key === 'recent') {
-                return Object.assign({}, item, { badge: recentAnswered > 0 ? String(recentAnswered) : '' });
-            }
-            return Object.assign({}, item, { badge: '' });
-        });
-    }
-    getFavoriteCount() {
-        return (this.repository.getRemoteOverview(this.storage) || {}).favoriteCount || 0;
+    buildEntries(overview) {
+        const stats = overview || {};
+        const badges = {
+            recent: stats.practiceCount > 0 ? `已练 ${stats.practiceCount} 次` : '',
+            wrong: stats.wrongBookCount > 0 ? `共 ${stats.wrongBookCount} 题` : '',
+            favorite: stats.favoriteCount > 0 ? `共 ${stats.favoriteCount} 题` : ''
+        };
+        return STUDY_ENTRIES.map(item => ({ ...item, badge: badges[item.key] || '' }));
     }
     /** 错题本汇总；仓储未提供对应方法时退化为空，保证首页仍能渲染 */
     getWrongBookSummary() {
         const summary = this.repository.getRemoteOverview(this.storage) || {};
-        return { pending: summary.wrongBookCount || 0, mastered: summary.masteredCount || 0, total: (summary.wrongBookCount || 0) + (summary.masteredCount || 0) };
+        const total = summary.wrongBookCount || 0;
+        const mastered = summary.masteredCount || 0;
+        return { total, mastered, pending: Math.max(0, total - mastered) };
     }
     getStudyTime() {
         if (!this.repository.getStudyTime) {
@@ -238,7 +240,17 @@ class SubjectListViewModel {
         if (recent) {
             const config = recent.config || {};
             const meta = this.repository.getScopeMeta(config.bankId);
-            return { resumed: true, scopeKey: config.bankId || '', title: config.title || (meta && meta.title) || '进行中的练习', description: meta ? meta.description : '', url: `/page/practice/index?sessionId=${encodeURIComponent(recent.sessionId)}`, metaText: this.repository.getAuth(this.storage).loggedIn ? '正式练习' : '本机试答' };
+            const title = config.title || (meta && meta.title) || '进行中的练习';
+            const subjectName = meta && meta.description;
+            const loggedIn = this.repository.getAuth(this.storage).loggedIn;
+            return {
+                resumed: true,
+                scopeKey: config.bankId || '',
+                title,
+                description: subjectName && subjectName !== title ? subjectName : '',
+                ...practiceDetail(recent, loggedIn),
+                url: `/page/practice/index?sessionId=${encodeURIComponent(recent.sessionId)}`
+            };
         }
         return null;
     }
@@ -375,36 +387,27 @@ class SubjectListViewModel {
         return { command: { type: 'switchTab', url: '/page/bank-detail/index', target: { intent: 'test' } } };
     }
     // ---------- 公告 ----------
-    hasUnreadAnnouncements(items) {
+    announcementCounts(items) {
         const known = this.repository.getRemoteAnnouncementIndex ? this.repository.getRemoteAnnouncementIndex(this.storage) : [];
         const versions = new Map(known.map(item => [item.id, item]));
         items.forEach(item => versions.set(item.id, item));
-        return announcementReads.hasUnread(this.storage, Array.from(versions.values()));
+        const count = Array.from(versions.values()).filter(announcementReads.unreadFilter(this.storage)).length;
+        return { hasUnreadAnnouncements: count > 0, unreadAnnouncementCount: count };
     }
     markAnnouncementRead(item) {
-        announcementReads.markRead(this.storage, item);
-        return { data: { hasUnreadAnnouncements: this.hasUnreadAnnouncements(this.repository.getRemoteAnnouncements(this.storage)) } };
+        if (!item || !(item.body || item.summary) || !announcementReads.markRead(this.storage, item)) return null;
+        return { data: this.announcementCounts(this.repository.getRemoteAnnouncements(this.storage)) };
     }
     openAnnouncement() {
-        return {
-            data: {
-                announcementSheetVisible: true
-            }
-        };
+        const items = announcementItems(this.storage, this.repository);
+        const selectedAnnouncement = items.find(item => item.unread && (item.body || item.summary));
+        return selectedAnnouncement ? { data: { announcementSheetVisible: true, selectedAnnouncement } } : null;
     }
-    loadAnnouncements(page, force) {
-        return this.repository.refreshRemote(this.storage, 'announcements', { page: page || 1, force: !!force }).then(() => ({ data: {
-                announcements: this.repository.getRemoteAnnouncements(this.storage).map(item => Object.assign({}, item, { dateText: (item.publishAt || item.updatedAt || '').slice(0, 10) })),
-                announcementPage: page || 1,
-                announcementHasMore: this.repository.getRemoteAnnouncements(this.storage).length < this.repository.getRemoteAnnouncementTotal(this.storage)
-            } }));
+    openAnnouncementList() {
+        return this.openPersonalPage('/page/announcements/index');
     }
     closeAnnouncement() {
-        return {
-            data: {
-                announcementSheetVisible: false
-            }
-        };
+        return { data: { announcementSheetVisible: false, selectedAnnouncement: null } };
     }
     // ---------- 题目搜索 ----------
     openSearch() {
@@ -456,7 +459,8 @@ class SubjectListViewModel {
                 return null;
             this.searchResults = page === 1 ? result.items : this.searchResults.concat(result.items);
             this.searchPage = page;
-            return { data: { searchKeyword: text, searchResults: this.searchResults, searchLoading: false, searchSearched: true, searchResultCount: result.total, searchHasMore: this.searchResults.length < result.total } };
+            const hasMore = result.hasMore === undefined ? this.searchResults.length < result.total : result.hasMore;
+            return { data: { searchKeyword: text, searchResults: this.searchResults, searchLoading: false, searchSearched: true, searchResultCount: hasMore ? result.total : this.searchResults.length, searchHasMore: hasMore } };
         });
     }
     loadMoreSearch() { return this.searchRemote(this.searchText, this.searchPage + 1); }

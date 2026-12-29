@@ -41,6 +41,25 @@ describe('HTTP 管理合同', () => {
     expect(options?.headers).toMatchObject({ Authorization: 'Bearer admin-token', 'X-Request-Id': expect.any(String) })
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
+  it('题库表头排序与翻页只读，课内调序和删除均核对完整清单', async () => {
+    const order = { snapshot: 'before', items: [{ id: 'a' }, { id: 'b' }] }
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json(page)).mockResolvedValueOnce(json(order))
+      .mockResolvedValueOnce(json({ id: 's', count: 2 })).mockResolvedValueOnce(json({ id: 's', version: 5 }))
+    const api = new HttpAdminContentGateway('', fetcher, () => 'admin')
+    await api.listQuestionBanks({ subjectId: 's', page: 2, sort: 'COUNT_DESC', quality: 'empty' })
+    const { snapshot } = await api.getBankOrder('s')
+    await api.reorderBanks('s', ['b', 'a'], snapshot)
+    await api.deleteSubject('s', 4, 'after')
+    const calls = fetcher.mock.calls
+    expect(calls.map(([url, init]) => [init?.method, url])).toEqual([
+      ['GET', '/api/v1/admin/question-banks?page=2&pageSize=20&subjectId=s&sort=COUNT_DESC&quality=empty'],
+      ['GET', '/api/v1/admin/subjects/s/bank-order'],
+      ['PUT', '/api/v1/admin/subjects/s/bank-order'],
+      ['DELETE', '/api/v1/admin/subjects/s?expectedVersion=4&expectedSnapshot=after'],
+    ])
+    expect(JSON.parse(calls[2][1]?.body as string)).toEqual({ ids: ['b', 'a'], expectedSnapshot: 'before' })
+    for (const [, init] of calls.slice(2)) expect(init?.headers).toHaveProperty('Idempotency-Key')
+  })
   it('拒绝不符合分页合同的响应', async () => {
     const api = new HttpAdminContentGateway('', vi.fn<typeof fetch>().mockResolvedValue(json([])), () => '')
     await expect(api.listQuestionBanks()).rejects.toThrow('列表读取失败，请稍后重试')
@@ -152,6 +171,20 @@ describe('HTTP 管理合同', () => {
       expect(restored.type).toBe(example.type)
       expect(restored.correctAnswer).toEqual(example.correctAnswer)
     }
+  })
+  it('重新启用阅读题组时保留小题 ID 和顺序，只在题组提交位置与状态', async () => {
+    const location = { questionBankId: 'bank', chapterId: 'chapter', status: 'INACTIVE' }
+    const reading = questionImportExamples.READING
+    const subQuestions = reading.subQuestions!.map(sub => ({ ...sub, ...location }))
+    const row = { ...reading, ...location, subQuestions, id: 'group', version: 2 }
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json(row))
+      .mockResolvedValueOnce(json({ id: 'group', version: 3 })).mockResolvedValueOnce(json({ ...row, status: 'ACTIVE' }))
+    const api = new HttpAdminContentGateway('', fetcher, () => 'admin')
+    const question = await api.getQuestion(row.id)
+    await api.updateQuestion(question.id, { ...question, status: 'ACTIVE', expectedVersion: question.version })
+    const sent = JSON.parse(String(fetcher.mock.calls[1][1]?.body))
+    expect(sent).toMatchObject({ questionBankId: 'bank', chapterId: 'chapter', status: 'ACTIVE', expectedVersion: 2 })
+    expect(sent.subQuestions).toEqual(questionToWire(reading).subQuestions)
   })
   it('ZIP 预览绑定上传编号并显示具体错误', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ message: '题包缺少图片' }), { status: 422 }))

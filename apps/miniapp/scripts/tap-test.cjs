@@ -48,14 +48,14 @@ const CASES = [
   {
     label: '题库页 → 点科目切换',
     entry: '/page/bank-detail/index',
-    selectors: ['.rail-item'],
+    selectors: ['.rail-item:not(.is-active)'],
     expectAnyChange: true
   },
   {
-    label: '统计页 → 点错题入口',
+    label: '复盘页 → 切换近 30 天',
     entry: '/page/stats/index',
-    selectors: ['.stat-entry', '.entry', '.section'],
-    expectAnyChange: true
+    selectors: ['.period-30d'],
+    expectedRange: '30d'
   }
 ]
 
@@ -139,7 +139,9 @@ async function main() {
       console.log('    ' + (ok ? '✅ 跳转生效' : '❌ 未跳转'))
       ok ? passed++ : failed++
     } else {
-      const ok = afterPath !== beforePath || afterData !== beforeData
+      const ok = testCase.expectedRange
+        ? await page.data('range') === testCase.expectedRange
+        : afterPath !== beforePath || afterData !== beforeData
       console.log('    点击 ' + usedSelector + ' → ' + (ok ? '页面有响应' : '无变化'))
       console.log('    ' + (ok ? '✅ 点击生效' : '❌ 点击无反应'))
       ok ? passed++ : failed++

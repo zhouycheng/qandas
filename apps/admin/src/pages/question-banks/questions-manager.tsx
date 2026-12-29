@@ -31,7 +31,7 @@ function listStem(question: Question) {
 }
 
 export function QuestionsManager({ bank, chapters, chapterId, onImport, newChapter }: {
-  newChapter: (afterCreate: (id: string) => void, bankId: string, count: number) => void
+  newChapter: (afterCreate: (id: string) => void, bankId: string, chapters: Chapter[]) => void
   bank: QuestionBank
   chapters: Chapter[]
   chapterId?: string

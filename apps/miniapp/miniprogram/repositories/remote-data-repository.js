@@ -1,4 +1,5 @@
 const localLearning = require('./local-learning.js')
+const { trendWindow } = require('../utils/stats-period.js')
 const api = require('./api-transport.js')
 const authRepository = require('./auth-repository.js')
 const { observable, runInAction } = require('mobx-miniprogram')
@@ -14,7 +15,7 @@ let scope = ''
 let catalogGeneration = 0
 let activeStorage = null
 let overviewBase = null
-function empty() { return { subjects: [], catalogSubjectIds: [], subjectTotal: 0, banks: [], chapters: {}, questions: {}, questionRevisions: {}, collectionPages: {}, favorites: [], wrong: [], mastered: [], recent: [], history: [], days: [], statistics: null, periodStatistics: {}, overview: null, profile: null, feedbackSummary: null, colleges: [], majors: [], announcements: [], announcementIndex: [], announcementPreview: null, announcementTotal: 0, recommendations: [], recommendationPage: 0, recommendationTotal: 0 } }
+function empty() { return { subjects: [], catalogSubjectIds: [], subjectTotal: 0, banks: [], chapters: {}, questions: {}, questionRevisions: {}, collectionPages: {}, favorites: [], wrong: [], mastered: [], recent: [], history: [], days: {}, statistics: null, periodStatistics: {}, overview: null, profile: null, feedbackSummary: null, colleges: [], majors: [], announcements: [], announcementIndex: [], announcementPreview: null, announcementTotal: 0, recommendations: [], recommendationPage: 0, recommendationTotal: 0 } }
 const state = observable.object(empty(), { questions: false }, { deep: false })
 function reset() { catalogGeneration++; overviewBase = null; cache.clear(); runInAction(() => Object.assign(state, empty())) }
 function enable(value) { enabled = value !== false; owner = ''; sessionToken = ''; scope = ''; activeStorage = null; reset() }
@@ -50,7 +51,10 @@ function resource(storage, name, query, ttl, path, publish, force) {
   const user = bind(storage)
   const publicRead = /^\/(subjects|question-banks|questions|colleges|search)(\/|$)/.test(path)
   if (!user && !publicRead) return Promise.resolve(null)
-  return cache.load(queryKey(name, query), ttl, () => get(path, query).then(data => { bind(storage); return data }), publish, force)
+  return cache.load(queryKey(name, query), ttl, () => get(path, query).then(data => {
+    bind(storage)
+    return path === '/subjects' || path === '/question-banks' ? catalogFilters.visiblePage(data, query) : data
+  }), publish, force)
 }
 function mergeById(previous, items) {
   const byId = new Map(previous.map(item => [item.id, item]))
@@ -70,9 +74,12 @@ async function refreshOverview(storage, options) {
   return state.overview
 }
 
+function subjectQuery(storage, page) {
+  return { page: page || 1, pageSize: 20, includeProgress: owner ? true : undefined, ...catalogFilters.query(storage) }
+}
 function refreshSubjects(storage, options) {
   bind(storage)
-  const query = Object.assign({ page: options && options.page || 1, pageSize: 20, includeProgress: owner ? true : undefined }, catalogFilters.query(storage))
+  const query = subjectQuery(storage, options && options.page)
   return resource(storage, 'subjects', query, TTL.catalog, '/subjects', data => {
     state.subjects = query.page === 1 ? data.items : mergeById(state.subjects, data.items); state.subjectTotal = data.total
     const ids = data.items.map(subject => subject.id)
@@ -108,18 +115,21 @@ async function refreshCatalog(storage, options) {
   }
   return null
 }
-function loadSubject(storage, id, options) {
+async function loadSubject(storage, id, options) {
   bind(storage)
   const listed = getSubjectPage(1)
   const listedSubject = listed.data && listed.data.items.find(subject => subject.id === id)
   if (!(options && options.force) && Date.now() - listed.at < TTL.catalog && listedSubject) {
     runInAction(() => { state.subjects = mergeById(state.subjects, [listedSubject]) })
-    return Promise.resolve(listedSubject)
+    return listedSubject
   }
   const query = Object.assign({ includeProgress: owner ? true : undefined }, options && options.filtered ? catalogFilters.query(storage) : {})
-  return resource(storage, 'subject:' + id, query, TTL.catalog, '/subjects/' + encodeURIComponent(id), data => {
-    state.subjects = mergeById(state.subjects, [data])
-  }, options && options.force)
+  const generation = catalogGeneration
+  const data = await resource(storage, 'subject:' + id, query, TTL.catalog, '/subjects/' + encodeURIComponent(id), null, options && options.force)
+  // 未传筛选的 ID 详情也用于分享直达，不能仅凭请求成功就把科目补回目录。
+  if (!data || generation !== catalogGeneration || (options && options.filtered && !catalogFilters.matches(data.categories, query))) return null
+  runInAction(() => { state.subjects = mergeById(state.subjects, [data]) })
+  return data
 }
 function loadBank(storage, id, options) {
   return resource(storage, 'bank:' + id, {}, TTL.catalog, '/question-banks/' + encodeURIComponent(id), data => {
@@ -186,15 +196,18 @@ function refreshFeedbackSummary(storage) {
 }
 function getFeedbackSummary(storage) { bind(storage); return enabled && state.feedbackSummary || { questionUnreadCount: 0, courseRequestUnreadCount: 0 } }
 function invalidateFeedbackSummary(storage) { bind(storage); cache.invalidate('feedbackSummary:') }
-async function refreshHomeAnnouncements(storage, options) {
+async function refreshAnnouncementList(storage, options) {
   const identity = authRepository.getAuth(storage).token
-  await refreshAnnouncements(storage, options)
-  const total = state.announcementTotal
-  for (let page = 2; (page - 1) * 20 < total; page++) {
-    if (authRepository.getAuth(storage).token !== identity) return
-    await refreshAnnouncements(storage, Object.assign({}, options, { page }))
+  if (!identity) return
+  const first = await refreshAnnouncements(storage, options)
+  if (!first || authRepository.getAuth(storage).token !== identity) return
+  for (let page = 2; (page - 1) * 20 < first.total; page++) {
+    const next = await refreshAnnouncements(storage, Object.assign({}, options, { page }))
+    if (!next || authRepository.getAuth(storage).token !== identity) return
   }
-  if (authRepository.getAuth(storage).token === identity) state.announcementIndex = state.announcements.slice()
+  state.announcementIndex = state.announcements.slice()
+  // 公告可以先于概览、偏好完成。仅在本次可见列表读取成功后通知首页。
+  if (options && options.onAnnouncementsReady) options.onAnnouncementsReady()
 }
 function refreshRecommendations(storage, options) {
   const user = bind(storage)
@@ -216,20 +229,17 @@ function refreshRecent(storage, options) {
 }
 function refreshStatistics(storage, options) {
   const period = options && options.period || 'WEEK'
-  const end = new Date(); end.setDate(end.getDate() + 1)
-  const start = new Date(end); start.setDate(start.getDate() - 182)
-  const date = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
+  const { startDate, endDateExclusive } = trendWindow(period)
   const records = localLearning.snapshots(storage), pendingSessionIds = records.map(s => s.id)
   const local = pendingSessionIds.length ? { pendingSessionIds, pendingAssessmentItemIds: records.flatMap(s => Object.keys(s.assessmentCommands || {})) } : {}
   return Promise.all([
-    refreshOverview(storage, options),
     resource(storage, 'statistics', { period, ...local }, TTL.learning, '/me/statistics', data => { state.periodStatistics = Object.assign({}, state.periodStatistics, { [period]: data }); if (period === 'ALL') state.statistics = data }, options && options.force),
-    resource(storage, 'days', { startDate: date(start), endDateExclusive: date(end), ...(pendingSessionIds.length ? { pendingSessionIds } : {}) }, TTL.learning, '/me/statistics/days', data => { state.days = data }, options && options.force)
+    resource(storage, 'days', { startDate, endDateExclusive, ...(pendingSessionIds.length ? { pendingSessionIds } : {}) }, TTL.learning, '/me/statistics/days', data => { state.days = { ...state.days, [period]: data } }, options && options.force)
   ])
 }
 function collectionQuery(options) {
   const input = options || {}
-  return { subjectId: input.subjectId || undefined, questionBankId: input.questionBankId || undefined, chip: input.chip || 'all', sort: input.sort || (input.kind === 'FAVORITE' ? 'recent' : 'urgent'), page: input.page || 1, pageSize: 5 }
+  return { subjectId: input.subjectId || undefined, questionBankId: input.questionBankId || undefined, chip: 'all', status: input.kind === 'WRONG' ? 'ALL' : undefined, sort: input.sort || (input.kind === 'FAVORITE' ? 'recent' : 'urgent'), page: input.page || 1, pageSize: 5 }
 }
 async function refreshCollection(storage, options) {
   if (localLearning.snapshots(storage, true).length) { try { await refreshOverview(storage, options) } catch (_) {} }
@@ -243,7 +253,7 @@ async function refreshCollection(storage, options) {
       const complete = !query.subjectId && !query.questionBankId && query.chip === 'all' &&
         page === 1 && data.items.length === data.total
       const saved = new Map(complete ? [] : state.favorites.map(item => [item.questionId, item]))
-      for (const item of data.items) saved.set(item.questionId, { questionId: item.questionId })
+      for (const item of data.items) saved.set(item.questionId, { questionId: item.questionId, subjectId: item.subjectId })
       state.favorites = Array.from(saved.values())
     } else state.wrong = data.items
     const old = state.collectionPages[pageScope] || {}
@@ -288,7 +298,7 @@ function collectionLocal(storage) {
   const prior = new Map(before.map(row => [row.questionId, row]))
   const after = localLearning.collectionRows(base, records, true).filter(row => {
     const old = prior.get(row.questionId)
-    return !old || ['lastOutcome', 'lastPracticedAt', 'wrongCount', 'rightCount', 'selfAssessment'].some(key => row[key] !== old[key])
+    return !old || ['lastOutcome', 'lastPracticedAt', 'wrongCount', 'rightCount'].some(key => row[key] !== old[key])
   })
   return { before: after.map(row => prior.get(row.questionId)).filter(Boolean).map(enrich), after: after.map(enrich) }
 }
@@ -301,7 +311,7 @@ function getCollection(storage, options) {
   const original = pages ? Object.values(pages).flat() : base.items
   const byId = new Map(original.map(i => [i.questionId, i]))
   local.after.forEach(i => { if (localLearning.matchesCollection(i, query)) byId.set(i.questionId, i); else byId.delete(i.questionId) })
-  const items = Array.from(byId.values()).sort((a, b) => (query.sort === 'urgent' ? b.wrongCount - a.wrongCount : 0) || Date.parse(b.lastPracticedAt) - Date.parse(a.lastPracticedAt) || String(a.questionId).localeCompare(b.questionId))
+  const items = Array.from(byId.values()).sort((a, b) => (query.sort === 'urgent' ? Number(a.lastOutcome === 'CORRECT') - Number(b.lastOutcome === 'CORRECT') || b.wrongCount - a.wrongCount : 0) || Date.parse(b.lastPracticedAt) - Date.parse(a.lastPracticedAt) || String(a.questionId).localeCompare(b.questionId))
   const delta = local.after.filter(i => localLearning.matchesCollection(i, query)).length - local.before.filter(i => localLearning.matchesCollection(i, query)).length
   return { ...cached, data: { ...base, items: items.slice((query.page - 1) * query.pageSize, query.page * query.pageSize), total: Math.max(0, base.total + delta) } }
 }
@@ -309,23 +319,27 @@ function getCollectionSummary(storage, kind) {
   bind(storage)
   const base = cache.read(queryKey('collectionSummary', { kind })).data
   if (kind !== 'WRONG') return base
-  const result = { total: 0, repeatCount: 0, recentCount: 0, rightCount: 0, wrongCount: 0, facets: [], subjectiveCount: 0, subjectiveFacets: [], ...base }
+  const result = { total: base && base.total || 0, facets: [] }
   const local = collectionLocal(storage)
-  for (const [field, chip] of [['total', 'all'], ['repeatCount', 'repeat'], ['recentCount', 'recent'], ['subjectiveCount', 'subjective']]) result[field] += local.after.filter(i => localLearning.matchesCollection(i, { chip })).length - local.before.filter(i => localLearning.matchesCollection(i, { chip })).length
-  for (const field of ['rightCount', 'wrongCount']) result[field] += local.after.filter(i => localLearning.matchesCollection(i, {})).reduce((n, i) => n + i[field], 0) - local.before.filter(i => localLearning.matchesCollection(i, {})).reduce((n, i) => n + i[field], 0)
-  for (const [field, chip] of [['facets', 'all'], ['subjectiveFacets', 'subjective']]) {
-    const facets = new Map(result[field].map(f => [f.questionBankId, { ...f }]))
-    for (const [rows, sign] of [[local.before, -1], [local.after, 1]]) for (const row of rows.filter(i => localLearning.matchesCollection(i, { chip }))) {
-      const facet = facets.get(row.questionBankId) || { subjectId: row.subjectId, subjectName: row.subjectName, questionBankId: row.questionBankId, questionBankName: row.questionBankName, count: 0 }
-      facet.count += sign; facets.set(row.questionBankId, facet)
+  const facets = new Map((base && base.facets || []).map(f => [f.questionBankId, { ...f }]))
+  for (const [rows, sign] of [[local.before, -1], [local.after, 1]]) {
+    for (const row of rows) {
+      if (!localLearning.matchesCollection(row, {})) continue
+      result.total += sign
+      const facet = facets.get(row.questionBankId) || { subjectId: row.subjectId, subjectName: row.subjectName,
+        questionBankId: row.questionBankId, questionBankName: row.questionBankName, count: 0, availableCount: 0 }
+      if (row.available && facet.availableCount != null) facet.availableCount += sign
+      if (row.lastOutcome === 'CORRECT') facet.lastCorrectCount = (facet.lastCorrectCount || 0) + sign
+      facet.count += sign
+      facets.set(row.questionBankId, facet)
     }
-    result[field] = Array.from(facets.values()).filter(f => f.count > 0)
   }
+  result.facets = Array.from(facets.values()).filter(f => f.count > 0)
   return result
 }
 function getOverview(storage) { bind(storage); return localLearning.overview(overviewBase || state.overview, localLearning.snapshots(storage, true)) }
 function getCatalogPage(options) { return cache.read(queryKey('banks', bankQuery(options))) }
-function getSubjectPage(page) { return cache.read(queryKey('subjects', Object.assign({ page: page || 1, pageSize: 20, includeProgress: owner ? true : undefined }, catalogFilters.query(activeStorage)))) }
+function getSubjectPage(page) { return cache.read(queryKey('subjects', subjectQuery(activeStorage, page))) }
 function getResourceState(name, query) { return cache.read(queryKey(name, name === 'recommendations' ? Object.assign({}, query, catalogFilters.query(activeStorage)) : query || {})) }
 function getAnnouncements(storage) { bind(storage); return enabled ? state.announcements.length ? state.announcements : state.announcementPreview ? [state.announcementPreview] : [] : [] }
 function getAnnouncementPreview(storage) { bind(storage); return enabled ? state.announcementPreview || null : null }
@@ -339,13 +353,14 @@ function refresh(storage, kind, options) {
   const user = bind(storage)
   const settings = options || {}
   if (kind === 'catalog') return refreshCatalog(storage, settings)
-  if (kind === 'home') return Promise.allSettled([refreshOverview(storage, settings), refreshHomeAnnouncements(storage, settings), require('./preference-repository.js').refreshPreferences(storage)])
+  if (kind === 'home') return Promise.allSettled([refreshOverview(storage, settings), refreshAnnouncementList(storage, settings), require('./preference-repository.js').refreshPreferences(storage)])
   if (!user) return Promise.resolve()
   if (kind === 'profile') return Promise.all([refreshProfile(storage, settings), require('./preference-repository.js').refreshPreferences(storage)])
   if (kind === 'stats') return refreshStatistics(storage, settings)
   if (kind === 'collection') return refreshCollection(storage, settings)
   if (kind === 'recent') return refreshRecent(storage, settings)
   if (kind === 'announcements') return refreshAnnouncements(storage, settings)
+  if (kind === 'announcementList') return refreshAnnouncementList(storage, settings)
   return Promise.resolve()
 }
 function mapQuestion(q) {
@@ -399,7 +414,19 @@ function getQuestionIndex() { bind(activeStorage); const index = {}; Object.valu
 function findQuestionEntries(ids) { const index = getQuestionIndex(); return ids.map((id) => index[id]).filter(Boolean) }
 function getFavorites(storage) { bind(storage); return { ids: state.favorites.map((q) => q.questionId) } }
 function getWrongBook(storage) { bind(storage); const result = {}; state.wrong.concat(state.mastered, localLearning.wrong(overviewBase || {}, localLearning.snapshots(storage, true))).forEach((q) => { result[q.questionId] = { wrongCount: q.wrongCount, rightCount: q.rightCount, mastered: q.lastOutcome === 'CORRECT', updatedAt: Date.parse(q.lastPracticedAt) || 0 } }); return result }
-function getDailyLog(storage) { bind(storage); const result = {}; localLearning.days(state.days, localLearning.snapshots(storage)).forEach((d) => { result[d.date] = { answered: d.answeredCount, correct: d.correctCount, objectiveAnswered: d.objectiveAnsweredCount, seconds: d.durationSeconds, sessions: d.practiceCount } }); return result }
+function getDailyLog(storage, period = 'WEEK') {
+  bind(storage)
+  // 日明细还在加载时不展示“没有练习”。已返回的空数组才是有效的空记录。
+  if (!state.days[period]) return null
+  const result = {}
+  for (const day of localLearning.days(state.days[period], localLearning.snapshots(storage))) {
+    result[day.date] = {
+      answered: day.answeredCount, correct: day.correctCount, objectiveAnswered: day.objectiveAnsweredCount,
+      seconds: day.durationSeconds, sessions: day.practiceCount
+    }
+  }
+  return result
+}
 function getStudyTime(storage) { const overview = getOverview(storage); return { totalSeconds: overview.durationSeconds || 0, sessionCount: overview.practiceCount || 0 } }
 function getStatistics(storage, period) { bind(storage); return localLearning.statistics(period ? state.periodStatistics[period] : state.statistics, localLearning.snapshots(storage)) }
 function getProgress(storage) {
@@ -423,73 +450,96 @@ async function writeFavorite(storage, method, path, token) {
   checked(await api.request(method, path, undefined, { token, shouldSend: sameSession, idempotencyKey: api.uuid() }))
   if (!sameSession()) throw new Error('账号已切换，请重新打开收藏本')
 }
-function setQuestionFavorite(storage, id, value, token = authRepository.getAuth(storage).token) {
+function setQuestionFavorite(storage, id, value, token = authRepository.getAuth(storage).token, subjectId) {
   const user = bind(storage)
   return writeFavorite(storage, value ? 'PUT' : 'DELETE', `/me/favorites/${encodeURIComponent(id)}`, token).then(() => {
     if (bind(storage) !== user || sessionToken !== token) return { value, favorites: { ids: [] } }
     runInAction(() => {
-      state.favorites = state.favorites.filter(q => q.questionId !== id).concat(value ? [{ questionId: id }] : [])
+      const subject = subjectId || (state.questions[id] && state.questions[id].subjectId)
+      state.favorites = state.favorites.filter(q => q.questionId !== id).concat(value ? [{ questionId: id, subjectId: subject }] : [])
       invalidateLearning()
       if (!value) discardCollection('FAVORITE')
     })
     return { value, favorites: getFavorites(storage) }
   })
 }
-function addQuestionFavorite(storage, id) { return setQuestionFavorite(storage, id, true) }
+function addQuestionFavorite(storage, id, subjectId) { return setQuestionFavorite(storage, id, true, undefined, subjectId) }
 function removeQuestionFavorite(storage, id, token) { return setQuestionFavorite(storage, id, false, token) }
 function toggleQuestionFavorite(storage, id) { bind(storage); return setQuestionFavorite(storage, id, !state.favorites.some(q => q.questionId === id)) }
 function removeQuestionFavorites(storage, ids) { return ids.reduce((p, id) => p.then(() => removeQuestionFavorite(storage, id)), Promise.resolve()) }
-async function clearWrongBook(storage, token) {
+// 分科清空使用独立路径。旧版服务端也不会误把它当作全量清空。
+async function clearWrongBook(storage, token, subjectId) {
   const sameSession = () => !!token && authRepository.getAuth(storage).token === token
+  if (!subjectId) throw new Error('请选择科目')
   if (!sameSession()) throw new Error('账号已切换，请重新打开错题本')
   bind(storage)
   const overview = localLearning.snapshots(storage, true).length ? await refreshOverview(storage, { force: true }) : {}
   if (!sameSession()) throw new Error('账号已切换，请重新打开错题本')
-  if (!overview || localLearning.hasPendingReview(storage, overview)) throw new Error('错题还在同步，请稍后再清空')
-  checked(await api.request('DELETE', '/me/wrong-questions', undefined, { token, shouldSend: sameSession, idempotencyKey: api.uuid() }))
+  if (!overview || localLearning.hasPendingReview(storage, overview, subjectId)) throw new Error('错题还在同步，请稍后再清空')
+  checked(await api.request('DELETE', '/me/subjects/' + encodeURIComponent(subjectId) + '/wrong-questions', undefined, { token, shouldSend: sameSession, idempotencyKey: api.uuid() }))
   if (!sameSession()) throw new Error('账号已切换，请重新打开错题本')
   runInAction(() => {
     invalidateLearning()
     discardCollection('WRONG')
-    state.wrong = []
-    state.mastered = []
-    const overview = overviewBase || state.overview
-    if (overview) {
-      const reset = rows => (rows || []).map(row => ({ ...row, wrongCount: 0, rightCount: 0, selfAssessment: null }))
-      overviewBase = { ...overview, wrongBookCount: 0, masteredCount: 0,
-        questionFacts: reset(overview.questionFacts), collectionQuestionFacts: reset(overview.collectionQuestionFacts) }
-      state.overview = overviewBase
-      persistSummary()
-    }
+    state.wrong = state.wrong.filter(row => row.subjectId !== subjectId)
+    state.mastered = state.mastered.filter(row => row.subjectId !== subjectId)
   })
+  // 清空已成功，刷新失败不重复提交删除请求。
+  await refreshOverview(storage, { force: true }).catch(() => null)
 }
-async function clearFavorites(storage, token) {
-  await writeFavorite(storage, 'DELETE', '/me/favorites', token)
+async function clearFavorites(storage, token, subjectId) {
+  if (!subjectId) throw new Error('请选择科目')
+  await writeFavorite(storage, 'DELETE', '/me/subjects/' + encodeURIComponent(subjectId) + '/favorites', token)
   if (authRepository.getAuth(storage).token !== token) return
   runInAction(() => {
     invalidateLearning()
     discardCollection('FAVORITE')
-    state.favorites = []
-    const overview = overviewBase || state.overview
-    if (overview) {
-      overviewBase = { ...overview, favoriteCount: 0 }
-      state.overview = overviewBase
-      persistSummary()
-    }
+    state.favorites = state.favorites.filter(row => row.subjectId !== subjectId)
   })
+  await refreshOverview(storage, { force: true }).catch(() => null)
 }
-function searchQuestions(storage, keyword, page, kind) {
+// 首页的搜索结果只有 subjectId。复用同一筛选范围的科目列表，避免逐题查详情。
+async function visibleSearchHits(items, selection, generation) {
+  const pending = new Set(items.map(item => item.subjectId).filter(Boolean))
+  if (!pending.size) return items
+  const first = getSubjectPage(1)
+  const visible = new Set()
+  if (first.data && first.data.total <= 20 && Date.now() - first.at < TTL.catalog) {
+    first.data.items.forEach(item => visible.add(item.id))
+  } else {
+    for (let page = 1; pending.size && generation === catalogGeneration; page++) {
+      const query = { ...selection, page, pageSize: 100 }
+      const batch = await cache.load(queryKey('subjects:search', query), TTL.catalog, () => get('/subjects', query))
+      if (!batch) break
+      for (const item of batch.items) {
+        pending.delete(item.id)
+        if (catalogFilters.matches(item.categories, selection)) visible.add(item.id)
+      }
+      if (page * query.pageSize >= batch.total || batch.items.length < query.pageSize) break
+    }
+  }
+  return items.filter(item => visible.has(item.subjectId))
+}
+async function searchQuestions(storage, keyword, page, kind) {
   const user = bind(storage)
   const context = scopeKey(authRepository.getAuth(storage))
-  const selection = JSON.stringify(catalogFilters.query(storage))
-  return api.request('GET', '/search', Object.assign({ keyword, page: page || 1, pageSize: 20 }, kind ? { kind } : {}, catalogFilters.query(storage))).then(checked).then((result) => {
+  const generation = catalogGeneration
+  const selection = catalogFilters.query(storage)
+  const query = { keyword, page: page || 1, pageSize: 20, ...(kind ? { kind } : {}), ...selection }
+  function checkScope() {
     bind(storage)
     if (owner !== user) throw new Error('账号已切换，请重新搜索')
-    if (scopeKey(authRepository.getAuth(storage)) !== context || selection !== JSON.stringify(catalogFilters.query(storage))) throw new Error('筛选已变化，请重新搜索')
-    return { total: result.total, page: result.page, items: (result.items || []).map(item => Object.assign({}, item, {
+    if (generation !== catalogGeneration || scopeKey(authRepository.getAuth(storage)) !== context || JSON.stringify(selection) !== JSON.stringify(catalogFilters.query(storage))) throw new Error('筛选已变化，请重新搜索')
+  }
+  const result = await get('/search', query)
+  checkScope()
+  const items = await visibleSearchHits(result.items || [], selection, generation)
+  checkScope()
+  return { total: result.total <= query.pageSize ? items.length : result.total, page: result.page,
+    hasMore: query.page * query.pageSize < result.total,
+    items: items.map(item => Object.assign({}, item, {
       questionId: item.id, stem: item.title, typeText: { SUBJECT: '科目', BANK: '题库', CHAPTER: '章节', QUESTION: '题目' }[item.kind], sourceText: item.summary
     })) }
-  })
 }
 function getProfile(storage) { bind(storage); return state.profile }
 function getColleges() { return state.colleges }
@@ -535,4 +585,6 @@ module.exports.releaseQuestion = function (id) {
   for (const q of Object.values(state.questionRevisions)) if (q.id === id) { require('./answer-vault.js').release([q]); q.complete = false }
 }
 
-module.exports.getCatalogSubjects = () => getSubjectSummaries().filter(subject => state.catalogSubjectIds.includes(subject.id))
+// 分享直达只补入当前题库所属科目，不能把其它历史记录带回目录。
+module.exports.getCatalogSubjects = directBankId => getSubjectSummaries().filter(subject =>
+  state.catalogSubjectIds.includes(subject.id) || (directBankId && subject.banks.some(bank => bank.id === directBankId)))

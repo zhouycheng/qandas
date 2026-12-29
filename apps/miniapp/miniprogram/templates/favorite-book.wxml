@@ -1,5 +1,0 @@
-<view class="book-tabs saved-tabs" aria-role="tablist">
-  <view class="book-tab {{activeChip === item.key ? 'tab-current' : ''}}" wx:for="{{chips}}" wx:key="key" aria-role="tab" aria-selected="{{activeChip === item.key}}" data-key="{{item.key}}" bindtap="handleTabTap" hover-class="ghost-hover" hover-start-time="0" hover-stay-time="80">
-    {{item.text}}<text class="tab-count">{{item.count > 999 ? '999+' : item.count}}</text>
-  </view>
-</view>

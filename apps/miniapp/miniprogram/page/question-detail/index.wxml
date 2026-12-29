@@ -31,10 +31,11 @@
         <view
           wx:for="{{options}}"
           wx:key="key"
-          class="detail-option {{item.isCorrectOption ? 'correct' : ''}} {{canReveal && item.isSelected && !item.isCorrectOption ? 'wrong' : ''}}"
+          class="detail-option choice-row is-{{item.state}} {{isMultiple ? 'choice-multiple' : ''}}"
         >
-          <text class="detail-option-label">{{item.label}}</text>
-          <rich-content images class="detail-option-text" text="{{(item.text) || ''}}" format="{{(contentFormat) || 'PLAIN_TEXT'}}" />
+          <view class="choice-mark" aria-label="{{item.stateLabel}}"></view>
+          <text class="choice-letter">{{item.label}}.</text>
+          <rich-content images class="detail-option-text choice-text" text="{{item.text || ''}}" format="{{contentFormat || 'PLAIN_TEXT'}}" />
         </view>
 
         <view wx:if="{{canReveal}}" class="answer-summary {{isShortAnswer ? 'answer-summary-block' : ''}}">

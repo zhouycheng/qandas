@@ -59,6 +59,13 @@ class CatalogService(private val colleges: CollegeMapper,private val majors: Maj
         if(id==null) majors.insert(row) else { row.version++;majors.updateById(row) }
         return MutationResult(row.id!!,row.version)
     }
+    fun deleteSubject(id: UUID, expectedVersion: Long): MutationResult {
+        val row = sql.lockSubject(id) ?: missing()
+        requireVersion(expectedVersion, row.version)
+        if (row.status != "INACTIVE") conflict("SUBJECT_ACTIVE", "请先停用课程并保存，再删除课程")
+        sql.markSubjectDeleted(id)
+        return MutationResult(id, row.version + 1)
+    }
     fun subject(id: UUID?,input: SubjectInput): MutationResult {
         val row=id?.let { sql.lockSubject(it) ?: missing() } ?: Subject().apply { this.id=UUID.randomUUID() }
         if(id!=null) requireVersion(input.expectedVersion ?: invalid("/expectedVersion"),row.version)

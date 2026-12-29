@@ -1,137 +1,106 @@
-<!-- 复盘页｜设计稿「复盘 / 错题本 / 收藏本」三画板的第一屏（402x874，系数 750/402 ≈ 1.8657）
-     标题 + 区间切换 + 三个数字 + 错题本/收藏本两张入口卡 + 学习活动热力图 + 答题趋势。
-     tab 文案叫「复盘」，路由仍是 page/stats/index。 -->
 <view class="list-page review-page {{requiresLogin ? 'review-page-locked' : ''}}" style="padding-top: {{homeStatusBarHeight}}px;">
-  <view class="page-head" aria-hidden="{{requiresLogin}}" style="height: {{homeNavigationBarHeight}}px; padding-right: 210rpx;">
+  <view class="page-head" aria-hidden="{{requiresLogin}}" style="height: {{homeNavigationBarHeight}}px; padding-right: {{homeNavigationRight}}px;">
     <text class="page-head-title">复盘</text>
   </view>
-  <view class="review-stage">
   <view class="review-content {{requiresLogin ? 'is-locked' : ''}}" aria-hidden="{{requiresLogin}}">
-  <view class="load-note" wx:if="{{statsLoading}}">正在读取统计…</view>
-  <view class="load-note" wx:if="{{statsError}}" bindtap="handleRetryLoad" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{statsError}} · 点击重试</view>
+    <view class="periods">
+      <view wx:for="{{rangeOptions}}" wx:key="value" class="period period-{{item.value}} {{range === item.value ? 'is-selected' : ''}}"
+        data-value="{{item.value}}" bindtap="handleRangeTap" aria-role="button" aria-label="{{item.label}}{{range === item.value ? '，已选中' : ''}}"
+        hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80"><text>{{item.label}}</text></view>
+    </view>
 
-  <!-- 错题本 / 收藏本：两个独立页面，各自带统计与练习入口 -->
-  <view class="entry-row">
-    <view
-      class="entry-card entry-wrong"
-      data-key="wrong"
-      data-url="{{entries.wrong.url}}"
-      bindtap="handleEntryTap"
-      hover-class="entry-card-hover"
-      hover-start-time="0"
-      hover-stay-time="80"
-    >
-      <view class="entry-head">
-        <view class="entry-icon entry-icon-wrong"></view>
-        <text class="entry-title">错题本</text>
+    <view wx:if="{{statsError}}" class="retry" bindtap="handleRetryLoad" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+      <text>{{statsError}}</text><text class="retry-action">点击重试</text>
+    </view>
+    <view wx:if="{{statsLoading}}" class="load-note">正在读取学习统计…</view>
+
+    <block wx:if="{{hasStats || requiresLogin}}">
+      <view class="overview">
+        <view class="metrics">
+          <view class="metric" wx:for="{{metrics}}" wx:key="label">
+            <text class="caption">{{item.label}}</text>
+            <view class="amount"><text class="number {{item.value >= 100000 ? 'compact' : ''}}">{{item.value}}</text><text class="unit">{{item.unit}}</text></view>
+          </view>
+        </view>
+        <view class="study-summary" wx:if="{{performance.distinct || (range !== 'all' && trend.activeDays)}}">
+          <text wx:if="{{range !== 'all' && trend.activeDays}}">学习 {{trend.activeDays}} 天</text>
+          <text wx:if="{{performance.distinct}}">{{range === 'all' ? '累计' : trend.activeDays ? ' · ' : ''}}练过 {{performance.distinct}} 道不同的题</text>
+        </view>
       </view>
-      <view class="entry-value">
-        <text class="entry-num">{{entries.wrong.value}}</text>
-        <text class="entry-unit">{{entries.wrong.unit}}</text>
+
+      <view class="section">
+        <view class="section-head">
+          <view class="heading">
+            <text>学习趋势</text>
+            <text wx:if="{{range === 'all'}}" class="caption">近 6 个月</text>
+          </view>
+          <view class="modes">
+            <view wx:for="{{['答题量', '时长']}}" wx:key="*this" class="mode {{mode === (index ? 'duration' : 'answered') ? 'is-selected' : ''}}"
+              data-value="{{index ? 'duration' : 'answered'}}" aria-role="button" aria-label="{{item}}趋势{{mode === (index ? 'duration' : 'answered') ? '，已选中' : ''}}"
+              bindtap="handleModeTap" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80"><text>{{item}}</text></view>
+          </view>
+        </view>
+        <view wx:if="{{trend.bars.length}}" class="plot {{range === '30d' ? 'dense' : ''}}">
+          <view class="grid" aria-hidden="true">
+            <view class="tick" wx:for="{{trend.ticks}}" wx:key="*this">
+              <text>{{item}}</text><view class="guide"></view>
+            </view>
+          </view>
+          <view class="graph" bindtap="handleTrendTap" bindtouchstart="handleTrendStart" bindtouchmove="handleTrendMove"
+            hover-class="graph-pressed" hover-start-time="0" hover-stay-time="80"
+            aria-label="点按或横滑查看{{mode === 'duration' ? '学习时长' : '答题量'}}">
+            <view wx:for="{{trend.bars}}" wx:key="date" class="column {{index === trend.focus ? 'current' : ''}}"
+              aria-label="{{item.date}}，{{item.amount}}{{trend.unit}}">
+              <view class="bar {{item.height ? '' : 'zero'}}" style="height: {{item.height}}%;"></view>
+              <text wx:if="{{item.showDate}}" class="graph-date">{{item.date}}</text>
+              <view wx:if="{{index === trend.focus}}" class="tooltip" style="bottom: {{range === '30d' ? 100 : item.height}}%;">
+                <text wx:if="{{range === '30d'}}">{{item.date}} · </text>{{item.amount}} {{trend.unit}}
+              </view>
+            </view>
+          </view>
+        </view>
+        <view wx:elif="{{!statsError && !requiresLogin}}" class="chart-empty">
+          <image class="study-books" src="/assets/icons/bank-books.svg" mode="aspectFit" aria-hidden="true" />
+          <text>{{trend.empty}}</text>
+          <view class="records" bindtap="handlePracticeTap" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">去题库练习<view class="arrow"></view></view>
+        </view>
       </view>
-      <text class="entry-caption">{{entries.wrong.caption}}</text>
-    </view>
 
-    <view
-      class="entry-card entry-favorite"
-      data-key="favorite"
-      data-url="{{entries.favorite.url}}"
-      bindtap="handleEntryTap"
-      hover-class="entry-card-hover"
-      hover-start-time="0"
-      hover-stay-time="80"
-    >
-      <view class="entry-head">
-        <view class="entry-icon entry-icon-favorite"></view>
-        <text class="entry-title">收藏本</text>
+      <view class="section">
+        <view class="section-head">
+          <text class="heading">答题表现</text>
+          <view class="records" bindtap="handleRecordsTap" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+            练习记录<view class="arrow"></view>
+          </view>
+        </view>
+        <view class="performance">
+          <view class="accuracy">
+            <text class="number">{{performance.accuracy}}</text>
+            <text class="caption">客观题正确率</text>
+          </view>
+          <view class="ratio" aria-hidden="true">
+            <view wx:if="{{performance.correct}}" class="ratio-correct" style="flex: {{performance.correct}};"></view>
+            <view wx:if="{{performance.wrong}}" class="ratio-wrong" style="flex: {{performance.wrong}};"></view>
+          </view>
+          <view class="legend" wx:if="{{performance.answered}}">
+            <view class="legend-item"><view class="dot ratio-correct"></view>答对 {{performance.correct}} 次</view>
+            <view class="legend-item"><view class="dot ratio-wrong"></view>答错 {{performance.wrong}} 次</view>
+          </view>
+          <text class="caption no-objective" wx:else>暂无客观题作答记录</text>
+        </view>
+        <view class="subjective" wx:if="{{performance.mastered || performance.review}}">
+          <text>主观题自评</text>
+          <text>已掌握 {{performance.mastered}} 题</text>
+          <text>还需复习 {{performance.review}} 题</text>
+        </view>
       </view>
-      <view class="entry-value">
-        <text class="entry-num">{{entries.favorite.value}}</text>
-        <text class="entry-unit">{{entries.favorite.unit}}</text>
-      </view>
-      <text class="entry-caption">{{entries.favorite.caption}}</text>
-    </view>
-  </view>
-
-  <!-- 区间切换：近 7 天 / 近 30 天 / 累计 -->
-  <view class="segmented">
-    <view
-      class="seg {{range === item.value ? 'seg-active' : ''}}"
-      wx:for="{{rangeOptions}}"
-      wx:key="value"
-      data-value="{{item.value}}"
-      bindtap="handleRangeTap"
-      hover-class="seg-hover"
-      hover-start-time="0"
-      hover-stay-time="80"
-    >{{item.label}}</view>
-  </view>
-
-  <view class="metric-row">
-    <view class="metric">
-      <text class="metric-label">作答题次</text>
-      <view class="metric-value">
-        <text class="metric-num">{{metrics.answered}}</text>
-        <text class="metric-unit">次</text>
-      </view>
-    </view>
-    <view class="metric">
-      <text class="metric-label">客观正确率</text>
-      <view class="metric-value">
-        <text class="metric-num">{{metrics.accuracy}}</text>
-        <text class="metric-unit">%</text>
-      </view>
-    </view>
-    <view class="metric">
-      <text class="metric-label">学习时长</text>
-      <view class="metric-value">
-        <text class="metric-num">{{metrics.duration}}</text>
-        <text class="metric-unit">分</text>
-      </view>
-    </view>
-  </view>
-
-  <view class="block">
-    <view class="block-head">
-      <text class="block-title">学习活动</text>
-      <text class="block-caption">近半年</text>
-    </view>
-
-    <scroll-view class="heatmap-scroll" scroll-x enhanced show-scrollbar="{{false}}">
-      <view class="heatmap-content">
-    <image class="heatmap" wx:if="{{activity.dataUri}}" src="{{activity.dataUri}}" mode="widthFix"></image>
-    <view class="chart-axis" wx:if="{{activity.labels.length}}"><text class="chart-axis-label chart-axis-{{item.align}}" wx:for="{{activity.labels}}" wx:key="text" style="left: {{item.left}}%;">{{item.text}}</text></view>
-
-      </view>
-    </scroll-view>
-
-    <view class="legend-row">
-      <text class="legend-text">少</text>
-      <view class="legend-cell {{item}}" wx:for="{{activity.legend}}" wx:key="*this"></view>
-      <text class="legend-text">多</text>
-    </view>
-  </view>
-
-  <view class="block">
-    <view class="block-head">
-      <text class="block-title">答题趋势</text>
-      <text class="block-caption">{{trend.caption}}</text>
-    </view>
-
-    <image class="trend-chart" wx:if="{{trend.hasData}}" src="{{trend.dataUri}}" mode="widthFix"></image>
-    <view class="chart-axis" wx:if="{{trend.hasData}}"><text class="chart-axis-label chart-axis-{{item.align}}" wx:for="{{trend.labels}}" wx:key="text" style="left: {{item.left}}%;">{{item.text}}</text></view>
-    <view class="chart-empty" wx:if="{{!trend.hasData}}">
-      <text>这段时间还没有练习记录，做一套题就有曲线了</text>
-    </view>
-  </view>
-  </view>
+    </block>
   </view>
   <view class="review-access" wx:if="{{requiresLogin}}" style="padding-top: calc(32rpx + {{homeStatusBarHeight + homeNavigationBarHeight}}px);">
     <view class="review-lock" aria-hidden="true"><view class="mi-icon mi-lock"></view></view>
-    <text class="review-access-title">登录后复习与查看统计</text>
-    <text class="review-access-desc">查看学习趋势，回顾错题与收藏</text>
-    <button class="q-button q-button--primary review-login" bindtap="handleLoginTap" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">登录查看复习</button>
+    <text class="review-access-title">登录查看学习数据</text>
+    <text class="review-access-desc">查看答题趋势、学习时长和正确率</text>
+    <button class="q-button q-button--primary review-login" bindtap="handleLoginTap" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">登录查看</button>
   </view>
 </view>
-
 <include src="../../templates/refresh-status.wxml" />

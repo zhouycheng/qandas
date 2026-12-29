@@ -8,8 +8,10 @@ const remote = require('../../repositories/remote-data-repository.js')
 Page(withPageLifecycle({
   customHeader: true,
   data: Object.assign(BankDetailViewModel.getInitialData(), {
-    hasRecentPractice: false,
-    filterColleges: [{ id: '', name: '全部学院' }], filterMajors: [{ id: '', name: '全部专业' }],
+    foldedBanks: {}, panelScrollTop: 0, railAnchor: '', sheetBanksOpen: false,
+    searchFocus: false, searchScrollTop: 0,
+    filterToggle: { enabled: false, restoring: false }, hasFilters: false,
+    filterColleges: [filters.NO_COLLEGE], filterMajors: [filters.NO_MAJOR],
     filterGrades: filters.GRADES, filterCollegeIndex: 0, filterMajorIndex: 0, filterGradeIndex: 0, filterError: ''
   }),
 
@@ -22,6 +24,7 @@ Page(withPageLifecycle({
     this.routeSubjectId = options && options.subjectId || ''
     this.routeBankId = options && options.bankId || ''
     this.routeChapterId = options && options.chapterId || ''
+    this.locateSubject = !!(this.routeSubjectId || this.routeBankId)
     this.viewModel = new BankDetailViewModel({
       storage: createWxStorageAdapter()
     })
@@ -33,32 +36,21 @@ Page(withPageLifecycle({
     const app = getApp()
     const target = app && app.consumePendingBankTarget ? app.consumePendingBankTarget()
       : { subjectId: app && app.consumePendingSubjectId ? app.consumePendingSubjectId() : '' }
-    if (target.intent === 'test') { this.viewModel.mockSelection = true; this.setData({ mockSelection: true }) }
-    if (target.subjectId || target.bankId) {
+    if (target.subjectId || target.bankId || target.intent === 'test') {
+      this.handleSearchClear()
+      this.resetPanel()
+      this.viewModel.mockSelection = target.intent === 'test'
+      this.setData({ mockSelection: this.viewModel.mockSelection })
       this.routeSubjectId = target.subjectId || ''
       this.routeBankId = target.bankId || ''
       this.routeChapterId = target.chapterId || ''
       this.chapterLocated = false
       this.viewModel.directBankId = ''
+      this.locateSubject = true
     }
     this.showSavedFilters(filters.read(this.viewModel.storage))
     this.loadFilters()
-    this.refreshRecentVisibility()
     return this.refreshCatalog()
-  },
-
-  async refreshRecentVisibility() {
-    const { repository, storage } = this.viewModel
-    const auth = repository.getAuth(storage)
-    const request = this.recentRequest = (this.recentRequest || 0) + 1
-    try {
-      this.setData({ hasRecentPractice: repository.getRemoteRecent(storage).length > 0 })
-      if (!auth.loggedIn) return
-      const recent = await repository.refreshRemote(storage, 'recent', { force: true })
-      if (recent && !this._pageUnloaded && request === this.recentRequest && repository.getAuth(storage).token === auth.token) {
-        this.setData({ hasRecentPractice: recent.items.length > 0 })
-      }
-    } catch (_) { /* Keep known history visible when the network is unavailable. */ }
   },
 
   syncTabBar() {
@@ -66,40 +58,40 @@ Page(withPageLifecycle({
     if (tabBar && tabBar.setSelected) tabBar.setSelected('page/bank-detail/index')
   },
 
-  refreshCatalog(options) {
+  async refreshCatalog(options) {
     const request = this.catalogRequest = (this.catalogRequest || 0) + 1
-    if (this.routeBankId) {
-      this.setData({ catalogLoading: true, catalogError: '' })
-      const bankId = this.routeBankId
-      const pending = this.viewModel.openPublicBank(bankId, options).then(async result => {
-        if (this._pageUnloaded || request !== this.catalogRequest) return
-        this.applyViewModelResult(result)
-        if (this.routeChapterId && !this.chapterLocated) {
-          this.chapterLocated = true
-          this.applyViewModelResult(await this.viewModel.openBankConfig(this.data.subjectId, this.routeBankId, this.routeChapterId))
-        }
-        if (request === this.catalogRequest) this.applyViewModelResult(await this.viewModel.restorePendingPractice())
-      })
-        .catch(error => { if (!this._pageUnloaded && request === this.catalogRequest) this.setData({ catalogLoading: false, catalogError: error.message, subject: null }) })
-      this.hasLoadedOnce = true
-      return pending
-    }
+    const stale = () => this._pageUnloaded || request !== this.catalogRequest
     const subjectId = this.routeSubjectId || this.data.subjectId
-    if (!this.hasLoadedOnce) this.applyViewModelResult(this.viewModel.load(subjectId))
+    const bankId = this.routeBankId
+    if (bankId) this.setData({ catalogLoading: true, catalogSwitching: false, catalogError: '' })
+    else if (!this.hasLoadedOnce) this.applyViewModelResult(this.viewModel.load(subjectId))
     this.hasLoadedOnce = true
-    return this.viewModel.refreshRemote(subjectId, options).then(async result => {
-      if (request !== this.catalogRequest || this._pageUnloaded) return
+    try {
+      const result = bankId ? await this.viewModel.openPublicBank(bankId, options) : await this.viewModel.refreshRemote(subjectId, options)
+      if (stale() || !result) return
       this.applyViewModelResult(result)
-      if (result && result.data && !result.data.catalogError) this.routeSubjectId = result.data.subjectId || ''
-      const keyword = this.data.searchKeyword
-      if (keyword && keyword.trim()) {
-        try { this.applyViewModelResult(await this.viewModel.updateSearch(keyword)) }
-        catch (error) { if (request === this.catalogRequest && this.data.searchKeyword === keyword) this.setData({ searchEmptyText: error.message }) }
+      if (result.data && !result.data.catalogError) this.routeSubjectId = result.data.subjectId || ''
+      this.revealRouteSubject()
+      if (bankId && this.routeChapterId && !this.chapterLocated) {
+        const sheet = await this.viewModel.openBankConfig(this.data.subjectId, bankId, this.routeChapterId)
+        if (stale()) return
+        this.chapterLocated = true
+        this.applyViewModelResult(sheet)
       }
-      if (request !== this.catalogRequest) return
+      const keyword = this.data.searchKeyword
+      if (keyword && keyword.trim() && !this.data.searchLoading) await this.runSearch(keyword)
+      if (stale()) return
       const pending = await this.viewModel.restorePendingPractice()
-      if (request === this.catalogRequest) this.applyViewModelResult(pending)
-    })
+      if (!stale()) this.applyViewModelResult(pending)
+    } catch (error) {
+      if (!stale()) this.setData({ catalogLoading: false, catalogSwitching: false, catalogError: error.message || '题库加载失败' })
+    }
+  },
+
+  revealRouteSubject() {
+    if (!this.locateSubject || !this.data.subjectId) return
+    this.locateSubject = false
+    this.setData({ railAnchor: 'subject-' + this.data.subjectId })
   },
 
   showSavedFilters(value) {
@@ -107,7 +99,8 @@ Page(withPageLifecycle({
     const stored = this.viewModel.storage.get(filters.KEY) || {}
     const colleges = options(this.data.filterColleges, value.collegeId, stored.collegeName || '已选学院')
     const majors = options(this.data.filterMajors, value.majorId, stored.majorName || '已选专业')
-    this.setData({ filterColleges: colleges, filterMajors: majors,
+    this.setData({ filterColleges: colleges, filterMajors: majors, filterToggle: filters.toggleState(this.viewModel.storage),
+      hasFilters: !!(value.collegeId || value.majorId || value.grade),
       filterCollegeIndex: Math.max(0, colleges.findIndex(row => row.id === value.collegeId)),
       filterMajorIndex: Math.max(0, majors.findIndex(row => row.id === value.majorId)), filterGradeIndex: value.grade || 0 })
   },
@@ -124,6 +117,7 @@ Page(withPageLifecycle({
       if (result.invalid) {
         this.viewModel.beginFilterRefresh()
         remote.setCatalogFilters(this.viewModel.storage, result.value, { clearPrevious: true })
+        this.showSavedFilters(result.value)
         wx.showToast({ title: '已清理失效分类，请重新选择', icon: 'none' })
         return this.routeBankId ? this.refreshCatalog() : this.refreshFilteredCatalog()
       }
@@ -135,8 +129,9 @@ Page(withPageLifecycle({
   changeFilters(patch) {
     try {
       this.viewModel.beginFilterRefresh()
-      const value = remote.setCatalogFilters(this.viewModel.storage, patch)
-      if (patch.collegeId !== undefined && !value.majorId) this.setData({ filterMajors: [this.data.filterMajors[0]] })
+      const value = patch ? remote.setCatalogFilters(this.viewModel.storage, patch) : remote.toggleCatalogFilters(this.viewModel.storage)
+      if (!value) return this.viewModel.cancelFilterRefresh()
+      if (!patch || patch.collegeId !== undefined && !value.majorId) this.setData({ filterMajors: [this.data.filterMajors[0]] })
       this.showSavedFilters(value)
       this.loadFilters()
       return this.refreshFilteredCatalog()
@@ -144,26 +139,30 @@ Page(withPageLifecycle({
   },
 
   refreshFilteredCatalog() {
-    clearTimeout(this.searchTimer)
     const keyword = this.data.searchKeyword || ''
+    this.resetPanel()
     this.routeBankId = ''; this.routeSubjectId = ''; this.routeChapterId = ''
     this.viewModel.directBankId = ''
     const selected = this.data.subjectId
     this.viewModel.remotePage = 1
     this.viewModel.remoteSubjectPage = 1
     this.setData({ catalogSwitching: true })
-    this.applyViewModelResult(this.viewModel.clearSearch())
-    this.setData({ searchKeyword: keyword, searchLoading: !!keyword.trim(), searchActive: !!keyword.trim() })
+    this.prepareSearch(keyword)
+    const searchVersion = this.searchVersion
     const request = this.catalogRequest = (this.catalogRequest || 0) + 1
     return this.viewModel.refreshRemote(selected, { force: true }).then(async result => {
       if (this._pageUnloaded || request !== this.catalogRequest) return
       this.applyViewModelResult(result)
-      if (keyword.trim() && this.data.searchKeyword === keyword) this.applyViewModelResult(await this.viewModel.updateSearch(keyword))
+      if (keyword.trim() && searchVersion === this.searchVersion) await this.runSearch(keyword)
     }).catch(error => {
-      if (!this._pageUnloaded && request === this.catalogRequest) wx.showToast({ title: error.message || '筛选读取失败', icon: 'none' })
-    }).finally(() => { if (!this._pageUnloaded && request === this.catalogRequest) this.setData({ searchLoading: false }) })
+      if (this._pageUnloaded || request !== this.catalogRequest) return
+      if (searchVersion === this.searchVersion) this.setData({ searchLoading: false, searchError: error.message || '筛选读取失败' })
+      this.setData({ catalogSwitching: false, catalogError: error.message || '筛选读取失败' })
+    })
   },
 
+  handleFilterToggle() { if (this.data.filterToggle.enabled) return this.changeFilters() },
+  handleMajorHint() { if (!this.data.filterCollegeIndex) wx.showToast({ title: '请先选择学院', icon: 'none' }) },
   handleCollegeFilter(event) { const item = (this.data.filterColleges || [])[Number(event.detail.value)]; if (item) return this.changeFilters({ collegeId: item.id, collegeName: item.name }) },
   handleMajorFilter(event) { const item = (this.data.filterMajors || [])[Number(event.detail.value)]; if (item) return this.changeFilters({ majorId: item.id, majorName: item.name }) },
   handleGradeFilter(event) { return this.changeFilters({ grade: Number(event.detail.value) || null }) },
@@ -174,9 +173,16 @@ Page(withPageLifecycle({
 
   onShareTimeline() { const share = this.onShareAppMessage(); return { title: share.title, query: (share.path.split('?')[1] || '') } },
 
-  handleRecentTap() {
-    this.routeBankId = ''; this.routeSubjectId = ''; this.viewModel.directBankId = ''
-    this.applyViewModelResult(this.viewModel.enterRecent())
+  resetPanel() {
+    // 交替写入接近零的值，让原生滚动区在连续切科时也能回顶。
+    this.applyViewModelResult({ data: { foldedBanks: {}, panelScrollTop: this.data.panelScrollTop ? 0 : 0.01, railAnchor: '' } })
+  },
+
+  handleGroupToggle(event) {
+    const id = event.currentTarget.dataset.id
+    if (!this.data.showBankTitles || !this.data.chapterGroups.some(group => group.id === id && !group.wholeBank)) return
+    const folded = this.data.foldedBanks
+    this.setData({ foldedBanks: { ...folded, [id]: !folded[id] } })
   },
 
   handleRequestCourse() {
@@ -186,22 +192,23 @@ Page(withPageLifecycle({
   handleSubjectSwitch(e) {
     const subjectId = e.currentTarget.dataset.subjectId
 
-    if (!subjectId) {
+    if (!subjectId || this.data.catalogSwitching) {
       return
     }
 
-    // 已经在看这个科目、且不是「最近在刷」状态时不需要重建
-    if (subjectId === this.data.subjectId && this.data.railMode === 'subject') {
+    // 从分享直达单个题库时，点击同一科目仍需展开完整目录。
+    if (subjectId === this.data.subjectId && !this.routeBankId) {
       return
     }
 
     this.routeBankId = ''; this.routeSubjectId = subjectId; this.viewModel.directBankId = ''
+    this.resetPanel()
     this.applyViewModelResult(this.viewModel.switchSubject(subjectId))
-    this.refreshCatalog()
+    return this.refreshCatalog()
   },
 
   handleBanksMore() { return this.applyViewModelResult(this.viewModel.loadMoreBanks()) },
-  handleSubjectsMore() { return this.applyViewModelResult(this.viewModel.loadMoreSubjects()) },
+  handleSubjectsMore() { if (!this.data.catalogSwitching) return this.applyViewModelResult(this.viewModel.loadMoreSubjects()) },
   handleRetryLoad() { return this.refreshCatalog({ force: true }) },
   handleCatalogErrorRetry() {
     return this.data.filterError ? Promise.all([this.loadFilters(), this.handleRetryLoad()]) : this.handleRetryLoad()
@@ -209,75 +216,94 @@ Page(withPageLifecycle({
   getRefreshError() { return this.data.catalogError || this.data.filterError || '' },
   onPullDownRefresh() { return Promise.all([this.loadFilters(), this.handleRetryLoad(), remote.refreshFeedbackSummary(this.viewModel.storage)]) },
   onHide() {
+    clearTimeout(this.searchTimer)
+    this.catalogRequest = (this.catalogRequest || 0) + 1
+    this.practiceRequest = (this.practiceRequest || 0) + 1
+    if (this.isOpeningPractice) wx.hideLoading()
+    this.searchVersion = (this.searchVersion || 0) + 1
+    this.setData({ searchFocus: false, searchLoading: false })
     this.viewModel.closeConfig()
     const pages = getCurrentPages()
     if (pages.length && pages[pages.length - 1].route !== 'page/bank-detail/index') { this.viewModel.mockSelection = false; this.setData({ mockSelection: false }) }
   },
   onUnload() { clearTimeout(this.searchTimer) },
 
-  /**
-   * 输入原文由页面保存，搜索结果按请求关键词更新，保持光标位置。
-   */
-  handleSearchInput(e) {
-    if (this.viewModel.repository.isRemoteEnabled && this.viewModel.repository.isRemoteEnabled()) {
-      clearTimeout(this.searchTimer)
-      const keyword = e.detail.value
-      this.viewModel.remoteSearchText = keyword.trim()
-      this.setData({ searchKeyword: keyword, searchLoading: !!keyword.trim(), searchActive: !!keyword.trim() })
-      this.searchTimer = setTimeout(() => {
-        Promise.resolve(this.viewModel.updateSearch(keyword)).then(result => this.applyViewModelResult(result))
-          .catch(error => { if (this.viewModel.remoteSearchText === keyword.trim()) this.setData({ searchEmptyText: error.message }) })
-          .finally(() => { if (this.viewModel.remoteSearchText === keyword.trim()) this.setData({ searchLoading: false }) })
-      }, 250)
-      return
-    }
-    const result = this.viewModel.updateSearch(e.detail.value)
+  handleSearchFocus() { this.setData({ searchFocus: true }) },
+  handleSearchBlur() { this.setData({ searchFocus: false }) },
 
-    if (!result || !result.data) {
-      return
-    }
-
-    const data = Object.assign({}, result.data)
-    delete data.searchKeyword
-    this.setData(data)
-  },
-
-  handleSearchConfirm(e) {
-    this.handleSearchInput(e)
-
-    if (typeof wx.hideKeyboard === 'function') {
-      wx.hideKeyboard({})
-    }
-  },
-
-  handleSearchClear() {
+  // 在防抖开始时就撤掉旧命中，避免新输入误开上一次的章节。
+  prepareSearch(keyword) {
     clearTimeout(this.searchTimer)
-    this.setData({ searchKeyword: '' })
-    this.applyViewModelResult(this.viewModel.clearSearch())
+    this.failedSearchPage = 1
+    this.searchVersion = (this.searchVersion || 0) + 1
+    const active = !!keyword.trim()
+    this.setData({ ...this.viewModel.clearSearch().data, searchKeyword: keyword,
+      searchLoading: active, searchActive: active, searchScrollTop: this.data.searchScrollTop ? 0 : 0.01 })
+    return active
+  },
+
+  async runSearch(keyword, page = 1) {
+    const version = this.searchVersion = (this.searchVersion || 0) + 1
+    this.setData({ searchLoading: true, searchError: '' })
+    try {
+      const result = await this.viewModel.updateSearch(keyword, page)
+      if (version === this.searchVersion) this.applyViewModelResult(result)
+    } catch (error) {
+      if (!this._pageUnloaded && version === this.searchVersion) {
+        this.failedSearchPage = page
+        this.setData({ searchError: error.message || '搜索失败' })
+      }
+    } finally {
+      if (!this._pageUnloaded && version === this.searchVersion) this.setData({ searchLoading: false })
+    }
+  },
+
+  handleSearchInput(e) {
+    const keyword = e.detail.value
+    if (this.prepareSearch(keyword)) this.searchTimer = setTimeout(() => this.runSearch(keyword), 250)
+  },
+  handleSearchConfirm(e) {
+    const keyword = e.detail.value
+    if (typeof wx.hideKeyboard === 'function') wx.hideKeyboard({})
+    if (this.prepareSearch(keyword)) return this.runSearch(keyword)
+  },
+  handleSearchClear() { this.prepareSearch('') },
+  handleSearchCancel() {
+    this.handleSearchClear()
+    this.handleSearchBlur()
+    if (typeof wx.hideKeyboard === 'function') wx.hideKeyboard({})
+  },
+  handleSearchRetry() {
+    if (!this.data.searchLoading && this.data.searchError) return this.runSearch(this.data.searchKeyword, this.failedSearchPage)
   },
 
   handleSearchMore() {
     if (this.data.searchLoading || !this.data.searchHasMore) return
-    this.setData({ searchLoading: true })
-    return this.applyViewModelResult(this.viewModel.updateSearch(this.viewModel.remoteSearchText, (this.viewModel.remoteSearchPage || 1) + 1))
-      .finally(() => this.setData({ searchLoading: false }))
+    return this.runSearch(this.data.searchKeyword, (this.viewModel.remoteSearchPage || 1) + 1)
   },
 
   async openPracticeTarget(open, configure) {
-    if (this.isOpeningPractice) return
+    if (this.isOpeningPractice || this.data.catalogSwitching) return
+    const request = this.practiceRequest = (this.practiceRequest || 0) + 1
     this.isOpeningPractice = true
-    wx.showLoading({ title: '正在读取题目', mask: true })
+    wx.showLoading({ title: open ? '正在读取题目' : '正在准备答题', mask: true })
     try {
-      const result = await open()
-      if (!result || !result.data || !this.viewModel.sheetTarget) return this.applyViewModelResult(result)
-      if (configure && !this.viewModel.mockSelection) {
-        this.applyViewModelResult(result)
-        const pending = this.viewModel.refreshSheetScope()
-        this.setData(this.viewModel.buildSheetData())
-        this.applyViewModelResult(await pending)
-      } else this.applyViewModelResult(await this.viewModel.confirmConfig())
-    } catch (error) { wx.showToast({ title: error.message || '读取失败，请重试', icon: 'none' }) }
-    finally { wx.hideLoading(); this.isOpeningPractice = false }
+      if (open) {
+        const result = await open()
+        if (request !== this.practiceRequest) return
+        if (!result || !result.data || !this.viewModel.sheetTarget) return this.applyViewModelResult(result)
+        if (configure && !this.viewModel.mockSelection) {
+          this.applyViewModelResult(result)
+          return this.refreshSheetScope()
+        }
+      }
+      const launch = await this.viewModel.confirmConfig()
+      if (request === this.practiceRequest) this.applyViewModelResult(launch)
+    } catch (error) {
+      if (request === this.practiceRequest) wx.showToast({ title: error.message || '暂时无法开始，请重试', icon: 'none' })
+    } finally {
+      if (request === this.practiceRequest) { wx.hideLoading({ noConflict: true }); this.isOpeningPractice = false }
+    }
   },
   handleBankOpen(e) { const bank = e.detail.bank; return this.openPracticeTarget(() => this.viewModel.openBankConfig(this.data.subjectId, bank.bankId, bank.chapterId), false) },
   handleBankConfigure(e) { const bank = e.detail.bank; return this.openPracticeTarget(() => this.viewModel.openBankConfig(this.data.subjectId, bank.bankId, bank.chapterId), true) },
@@ -285,7 +311,8 @@ Page(withPageLifecycle({
   handleSearchConfigure(e) { const d = e.currentTarget.dataset; return this.openPracticeTarget(() => this.viewModel.openBankConfig(d.subjectId, d.bankId, d.chapterId), true) },
   handleStatTap() { return this.openPracticeTarget(() => this.viewModel.openSubjectConfig(this.data.subjectId), true) },
   handleExitMock() { this.viewModel.mockSelection = false; this.setData({ mockSelection: false }); this.handleSheetClose() },
-  handleSheetCount(event) { this.applyViewModelResult(this.viewModel.setSheetCount(event.currentTarget.dataset.value === 'ALL' ? 'ALL' : Number(event.currentTarget.dataset.value))) },
+
+  handleToggleBanks() { this.setData({ sheetBanksOpen: !this.data.sheetBanksOpen }) },
 
   handleSheetBank(event) {
     this.applyViewModelResult(this.viewModel.setSheetBank(event.currentTarget.dataset.id))
@@ -300,17 +327,7 @@ Page(withPageLifecycle({
 
   handlePresetSave() { this.applyViewModelResult(this.viewModel.saveSheetPreset()) },
   handleSheetPreset(e) { this.applyViewModelResult(this.viewModel.selectSheetPreset(Number(e.detail.value))) },
-  handleCustomDuration(e) { this.applyViewModelResult(this.viewModel.setCustomDuration(e.detail.value)) },
   async refreshSheetScope() { const pending = this.viewModel.refreshSheetScope(); this.setData(this.viewModel.buildSheetData()); this.applyViewModelResult(await pending) },
-  handleSheetDuration(e) {
-    const value = e.currentTarget.dataset.value
-    const result = this.viewModel.selectDuration(value)
-
-    if (result) {
-      this.applyViewModelResult(result)
-    }
-  },
-
   handleSheetOnlyWrong(e) {
     this.applyViewModelResult(this.viewModel.setSheetOnlyWrong(e.detail.value))
     return this.refreshSheetScope()
@@ -320,13 +337,8 @@ Page(withPageLifecycle({
     this.applyViewModelResult(this.viewModel.closeConfig())
   },
 
-  async handleConfigConfirm() {
-    if (this.isOpeningPractice || this.data.sheetStartDisabled) return
-    this.isOpeningPractice = true
-    wx.showLoading({ title: '正在准备答题', mask: true })
-    try { this.applyViewModelResult(await this.viewModel.confirmConfig(this.data)) }
-    catch (error) { wx.showToast({ title: error.message || '开始失败，请重试', icon: 'none' }) }
-    finally { wx.hideLoading(); this.isOpeningPractice = false }
+  handleConfigConfirm() {
+    if (!this.data.sheetStartDisabled) return this.openPracticeTarget()
   },
 
   applyViewModelResult(result) {
@@ -338,8 +350,9 @@ Page(withPageLifecycle({
     }
 
     if (result.data) {
-      this.setData(result.data)
-
+      if (result.data.configSheetVisible && !this.data.configSheetVisible) {
+        this.setData({ ...result.data, sheetBanksOpen: false })
+      } else this.setData(result.data)
     }
 
     if (result.command) {

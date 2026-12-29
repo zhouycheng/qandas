@@ -6,13 +6,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ErrorState } from '../../components/error-state'
 import { useAdminGateway } from '../../gateways/gateway-context'
+import { nextChapterOrder } from '../../lib/bank-order'
 import { publicationColors, publicationLabels } from '../../lib/recommendations'
 import type { Chapter } from '../../types/admin'
 import { BankSettingsDrawer } from './bank-settings-drawer'
 import { ImportQuestionsModal } from './import-questions-modal'
 import { PublicationModal } from './publication-modal'
 import { QuestionsManager } from './questions-manager'
-import { refreshWorkbench } from './workbench-data'
+import { appendChapter, refreshWorkbench } from './workbench-data'
 import { closeDraft } from '../../lib/unsaved-changes'
 
 export function BankWorkspacePage() {
@@ -29,9 +30,9 @@ export function BankWorkspacePage() {
   const [publishing, setPublishing] = useState(false)
   const [chapterEditor, setChapterEditor] = useState<Chapter | null | undefined>()
   const afterChapterCreated = useRef<((id: string) => void) | undefined>()
-  const chapterTarget = useRef({ bankId: id, count: 0 })
-  function newChapter(afterCreate?: (id: string) => void, bankId = id, count = chapters.data?.length ?? 0) {
-    chapterTarget.current = { bankId, count }
+  const chapterTarget = useRef({ bankId: id, sortOrder: 0 })
+  function newChapter(afterCreate?: (id: string) => void, bankId = id, rows = chapters.data ?? []) {
+    chapterTarget.current = { bankId, sortOrder: nextChapterOrder(rows) }
     afterChapterCreated.current = afterCreate
     saveChapter.reset()
     setChapterName('')
@@ -43,7 +44,9 @@ export function BankWorkspacePage() {
   const chapters = useQuery({ queryKey: ['chapters', id], queryFn: () => gateway.listChapters(id) })
   const refresh = () => refreshWorkbench(client)
   const saveChapter = useMutation({
-    mutationFn: () => gateway.saveChapter(chapterEditor?.id, { name: chapterName, questionBankId: chapterEditor?.questionBankId ?? chapterTarget.current.bankId, sortOrder: chapterEditor?.sortOrder ?? chapterTarget.current.count, expectedVersion: chapterEditor?.version }),
+    mutationFn: () => chapterEditor
+      ? gateway.saveChapter(chapterEditor.id, { name: chapterName, questionBankId: chapterEditor.questionBankId, sortOrder: chapterEditor.sortOrder, expectedVersion: chapterEditor.version })
+      : appendChapter(gateway, chapterTarget.current, chapterName),
     onSuccess: () => { refresh(); Message.success('章节已保存') },
     onError: error => Message.error(error.message),
   })

@@ -253,6 +253,30 @@
     }
   },
   {
+    "operationId": "Catalog_deleteSubject_DELETE",
+    "method": "DELETE",
+    "path": "/api/v1/admin/subjects/{id}",
+    "body": null
+  },
+  {
+    "operationId": "Catalog_bankOrder_GET",
+    "method": "GET",
+    "path": "/api/v1/admin/subjects/{id}/bank-order",
+    "body": null
+  },
+  {
+    "operationId": "Catalog_reorderBanks_PUT",
+    "method": "PUT",
+    "path": "/api/v1/admin/subjects/{id}/bank-order",
+    "body": {
+      "expectedSnapshot": "{{expectedSnapshot}}",
+      "ids": [
+        "00000000-0000-0000-0000-000000000002",
+        "00000000-0000-0000-0000-000000000001"
+      ]
+    }
+  },
+  {
     "operationId": "Catalog_adminMajor_GET",
     "method": "GET",
     "path": "/api/v1/admin/majors/{id}",
@@ -707,6 +731,12 @@
     "body": null
   },
   {
+    "operationId": "Discovery_clearSubjectFavorites_DELETE",
+    "method": "DELETE",
+    "path": "/api/v1/me/subjects/{subjectId}/favorites",
+    "body": null
+  },
+  {
     "operationId": "Excel_preview_POST_admin_question_banks_excel_preview",
     "method": "POST",
     "path": "/api/v1/admin/question-banks/excel/preview",
@@ -951,6 +981,12 @@
     "operationId": "Learning_studentSummary_GET",
     "method": "GET",
     "path": "/api/v1/admin/students/{id}/statistics",
+    "body": null
+  },
+  {
+    "operationId": "Learning_clearSubjectWrongBook_DELETE",
+    "method": "DELETE",
+    "path": "/api/v1/me/subjects/{subjectId}/wrong-questions",
     "body": null
   },
   {

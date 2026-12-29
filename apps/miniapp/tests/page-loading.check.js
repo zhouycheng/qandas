@@ -141,8 +141,9 @@ async function reviewAccessChecks() {
   const repository = Object.assign({}, require('../miniprogram/repositories/practice-repository.js'), {
     isRemoteEnabled: () => true,
     getProgress() { reads.push('progress'); return {} },
-    getRemoteStatistics: () => null,
-    getRemoteOverview: () => null,
+    getRemoteStatistics(_, period) { reads.push('summary:' + period); return { answerAttemptCount: 5 } },
+    getDailyLog(_, period) { reads.push('days:' + period); return {} },
+    getRemoteOverview() { reads.push('overview'); return null },
     refreshRemote() { reads.push('request'); return Promise.resolve() }
   })
   const vm = new StatsViewModel({ storage, repository })
@@ -153,17 +154,64 @@ async function reviewAccessChecks() {
   assert.equal(vm.load().data.requiresLogin, false)
   await vm.refreshRemote()
   assert.equal(reads.filter(item => item === 'request').length, 1, '登录后加载统计')
+  assert(!reads.includes('overview') && !reads.includes('progress'))
+  const pending = []
+  repository.refreshRemote = (_, kind, options) => new Promise((resolve, reject) => {
+    assert.equal(kind, 'stats')
+    pending.push({ ...options, resolve, reject })
+  })
+  const slow = vm.refreshRemote()
+  assert.equal(vm.setRange('30d').data.range, '30d')
+  assert.equal(vm.setRange('30d'), null)
+  const monthly = vm.refreshRemote()
+  assert.equal(pending[1].period, 'MONTH')
+  pending[1].reject(new Error('网络中断'))
+  const failed = (await monthly).data
+  assert.equal(failed.statsError, '网络中断')
+  assert.equal(failed.hasStats, true, '刷新失败保留本范围的已有数据')
+  assert.equal(vm.setMode('duration').data.mode, 'duration')
+  assert.equal(reads.at(-1), 'days:MONTH')
+  assert.equal(pending.length, 2, '切换指标不发请求')
+  const retry = vm.refreshRemote({ force: true })
+  assert.equal(pending[2].force, true)
+  pending[2].resolve()
+  assert.equal((await retry).data.statsError, '')
+  pending[0].reject(new Error('过时的请求'))
+  assert.equal(await slow, null, '旧范围的错误不覆盖当前页面')
+  const oldAccount = vm.refreshRemote()
   delete values.qandaAuth
   const locked = vm.projectRemote()
   assert.equal(locked.requiresLogin, true)
   assert.equal(locked.statsLoading, false)
   assert.equal(locked.statsError, '')
+  assert.equal(locked.metrics[0].value, 0)
+  storage.set('qandaAuth', { provider: 'email', userId: 'other', token: 'other-token' })
+  assert.equal(vm.load().data.range, '7d')
+  assert.equal(vm.load().data.mode, 'answered')
+  pending[3].reject(new Error('旧账号请求失败'))
+  assert.equal(await oldAccount, null)
+  assert.equal(vm.load().data.statsError, '')
+  repository.getDailyLog = () => null
+  assert.equal(vm.load().data.statsLoading, true, '日明细未返回前不展示空记录')
   let definition, target
   global.Page = value => { definition = value }
   global.wx.navigateTo = options => { target = options.url; options.complete({}) }
   require('../miniprogram/page/stats/index.js')
   definition.handleLoginTap.call({ route: 'page/stats/index' })
   assert.equal(target, '/page/login/index', '复盘登录按钮立即使用原生路由')
+  const page = { ...definition, graphRect: { left: 50, width: 300 }, data: { trend: { bars: Array(30), focus: 15 } },
+    setData(patch) { this.data.trend.focus = patch['trend.focus'] } }
+  page.handleTrendTap({ detail: { x: 50 } })
+  assert.equal(page.data.trend.focus, 0)
+  const touch = (clientX, clientY) => ({ touches: [{ clientX, clientY }] })
+  page.handleTrendStart(touch(60, 120))
+  page.handleTrendMove(touch(370, 122))
+  assert.equal(page.data.trend.focus, 29, '横滑不会越出最后一柱')
+  page.handleTrendStart(touch(190, 120))
+  page.handleTrendMove(touch(200, 175))
+  assert.equal(page.data.trend.focus, 29, '页面上下滚动不改变选中日期')
+  page.onResize()
+  assert.equal(page.graphRect, null)
 }
 
 async function pagingChecks() {

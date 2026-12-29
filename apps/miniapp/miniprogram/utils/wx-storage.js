@@ -1,3 +1,5 @@
+const { createPracticeStorage } = require('../repositories/practice-storage.js')
+
 /**
  * 微信本地存储适配器。
  * 注入给 ViewModel / Repository，避免业务层直接依赖全局 wx。
@@ -34,10 +36,9 @@ function createWxStorageAdapter(options) {
     } catch (_) { return false }
   }
 
+  const cache = createPracticeStorage(storage)
   return {
-    get(key) {
-      return storage.getStorageSync(key)
-    },
+    ...cache,
 
     getEncrypted(key) {
       if (!storage.getStorage || !encryptionAvailable()) return Promise.reject(new Error('请更新微信后继续练习'))
@@ -49,25 +50,15 @@ function createWxStorageAdapter(options) {
       return new Promise((resolve, reject) => storage.setStorage({ key, data, encrypt: true, success: resolve, fail: reject }))
     },
 
-    info() { return storage.getStorageInfoSync() },
-
-    set(key, value) {
-      storage.setStorageSync(key, value)
-    },
-
-    remove(key) {
-      storage.removeStorageSync(key)
-    },
-
     keys() {
       try {
-        return storage.getStorageInfoSync().keys || []
+        return cache.info().keys
       } catch (error) {
         return []
       }
     },
     keysStrict() {
-      return storage.getStorageInfoSync().keys || []
+      return cache.info().keys
     }
   }
 }

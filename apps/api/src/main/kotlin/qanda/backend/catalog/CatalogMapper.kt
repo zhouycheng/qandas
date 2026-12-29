@@ -14,6 +14,7 @@ class SubjectCategoryRow { lateinit var subjectId: UUID; var collegeId: UUID?=nu
 
     fun lockCollege(@Param("id") id: UUID): College?
     fun lockMajor(@Param("id") id: UUID): Major?
+    fun markSubjectDeleted(@Param("id") id: UUID)
     fun lockSubject(@Param("id") id: UUID): Subject?
     fun subjects(@Param("keyword") keyword: String?,@Param("publicOnly") publicOnly: Boolean,@Param("offset") offset: Int,@Param("limit") limit: Int,@Param("userId") userId: UUID?,@Param("filter") filter: CategoryFilter=CategoryFilter()): List<Subject>
     fun subjectCount(@Param("keyword") keyword: String?,@Param("publicOnly") publicOnly: Boolean,@Param("userId") userId: UUID?,@Param("filter") filter: CategoryFilter=CategoryFilter()): Long

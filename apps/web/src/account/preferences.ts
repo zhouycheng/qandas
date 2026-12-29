@@ -29,7 +29,7 @@ export type Preferences = {
 export const fontPx = { small: 14, normal: 18, large: 20, xlarge: 22, xxlarge: 24 } as const
 export const initialPreset: Preset = {
   id: 'daily', name: '日常练习', mode: 'practice', feedback: 'IMMEDIATE',
-  order: 'order', count: 20, duration: 0,
+  order: 'order', count: 'ALL', duration: 0,
 }
 const initial: Preferences = {
   fontSize: 'normal', autoNextWhenCorrect: false, optionOutline: false,

@@ -8,7 +8,7 @@ import { Alert, Button, Form, Message, Radio, Select, Space } from '@arco-design
 import { validateQuestion } from '../../lib/content-rules'
 import { contentFingerprint, createQuestionContent, cleanDraft } from '../../lib/question-content'
 import { closeDraft, formHasChanges } from '../../lib/unsaved-changes'
-import type { ContentStatus, CreateQuestionInput, Question, QuestionBank, QuestionContent } from '../../types/admin'
+import type { Chapter, ContentStatus, CreateQuestionInput, Question, QuestionBank, QuestionContent } from '../../types/admin'
 import { QuestionContentEditor } from './question-content-editor'
 import { inlineImageIds } from '@qanda/content-format'
 import './markdown-editor.css'
@@ -17,7 +17,7 @@ interface Metadata { questionBankId: string; chapterId?: string; status: Content
 const Preview = memo(QuestionContentView)
 
 export function QuestionFormDrawer({ visible, editing, newChapter, questionBanks, saving, error, onCancel, onSave, defaultQuestionBankId, defaultChapterId, initialPreview = false }: {
-  newChapter: (afterCreate: (id: string) => void, bankId: string, count: number) => void
+  newChapter: (afterCreate: (id: string) => void, bankId: string, chapters: Chapter[]) => void
   defaultQuestionBankId?: string
   defaultChapterId?: string
   initialPreview?: boolean
@@ -72,7 +72,7 @@ export function QuestionFormDrawer({ visible, editing, newChapter, questionBanks
     <div className="question-fields"><Form form={form} initialValues={initialMetadata} layout="vertical" onSubmit={submit} disabled={busy}>
       <div className="question-location"><Form.Item field="questionBankId" label="所属题库" rules={[{ required: true, message: '请选择题库' }]}><ResourceSelect kind="bank" placeholder="所属题库" disabled={busy} onChange={value => { setBankId(value as string); form.setFieldValue('chapterId', undefined) }} initialOptions={questionBanks.map(bank => ({ label: bank.name, value: bank.id }))} /></Form.Item>
       {chapters.error && <Alert type="error" content={chapters.error.message} />}
-      <Form.Item shouldUpdate noStyle>{(values) => <Form.Item field="chapterId" label={<Space>所属章节<Button size="mini" type="text" disabled={busy || !bankId || !chapters.data} onClick={() => newChapter(id => form.setFieldValue('chapterId', id), bankId!, chapters.data!.length)}>＋ 新建章节</Button></Space>}><Select aria-label="所属章节" allowClear placeholder="未分章" options={(chapters.data ?? []).filter((c) => c.questionBankId === values.questionBankId).map((c) => ({ label: c.name, value: c.id }))} /></Form.Item>}</Form.Item></div>
+      <Form.Item shouldUpdate noStyle>{(values) => <Form.Item field="chapterId" label={<Space>所属章节<Button size="mini" type="text" disabled={busy || !bankId || !chapters.data} onClick={() => newChapter(id => form.setFieldValue('chapterId', id), bankId!, chapters.data!)}>＋ 新建章节</Button></Space>}><Select aria-label="所属章节" allowClear placeholder="未分章" options={(chapters.data ?? []).filter((c) => c.questionBankId === values.questionBankId).map((c) => ({ label: c.name, value: c.id }))} /></Form.Item>}</Form.Item></div>
       <Form.Item shouldUpdate noStyle>{values => <QuestionContentEditor value={content} onChange={(next) => { setContent(next); setValidationError('') }} disabled={busy} bankId={values.questionBankId} onBusyChange={delta => setUploads(count => count + delta)} />}</Form.Item>
       <Form.Item field="status" label="状态" rules={[{ required: true, message: '请选择状态' }]}><Radio.Group><Radio value="ACTIVE">启用</Radio><Radio value="INACTIVE">停用</Radio></Radio.Group></Form.Item>
     </Form></div>

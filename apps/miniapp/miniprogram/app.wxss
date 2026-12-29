@@ -68,7 +68,7 @@ scroll-view {
 /* 按压反馈：列表轻微变色，按钮与图标轻微变淡；持续选中状态由各控件独立表达。 */
 .btn,
 button {
-  transition: background-color 100ms ease, opacity 100ms ease;
+  transition: background-color var(--motion-press) ease, opacity var(--motion-press) ease;
 }
 
 .row-hover {
@@ -123,7 +123,7 @@ button {
 
 /* 首屏直接呈现；局部弹层和答题反馈保留各自的动画。 */
 .anim-pop-in {
-  animation: qanda-pop-in 160ms ease-out both;
+  animation: qanda-pop-in var(--motion-feedback) ease-out both;
 }
 
 .load-note {

@@ -11,8 +11,11 @@
     <text class="pra-detail-title">试题详解</text>
     <view wx:if="{{!currentQuestion.isFillBlank && !currentQuestion.isShortAnswer}}" class="pra-answer-summary">
       <text class="pra-answer-label">正确答案 <text class="answer-correct">{{currentCorrectAnswerText}}</text></text>
-      <text wx:if="{{hasAnswered && !isViewMode}}" class="pra-answer-label">你的答案 <text class="{{isCurrentAnswerCorrect ? 'answer-correct' : 'answer-wrong'}}">{{currentSelectedAnswerText}}</text></text>
+      <text wx:if="{{hasAnswered && !isViewMode && !currentQuestion.choiceBreakdown.length}}" class="pra-answer-label">你的答案 <text class="{{isCurrentAnswerCorrect ? 'answer-correct' : 'answer-wrong'}}">{{currentSelectedAnswerText}}</text></text>
     </view>
+  </view>
+  <view wx:if="{{currentQuestion.choiceBreakdown.length}}" class="pra-choice-breakdown">
+    <text wx:for="{{currentQuestion.choiceBreakdown}}" wx:key="state" class="is-{{item.state}}">{{item.label}} {{item.keys}}</text>
   </view>
   <rich-content images class="pra-scoring" wx:for="{{currentQuestion.scoringPoints}}" wx:key="*this" text="{{(index + 1) + '. ' + item}}" format="{{currentQuestion.contentFormat || 'PLAIN_TEXT'}}" />
   <rich-content images class="pra-detail-text" text="{{currentExplanation || ''}}" format="{{currentQuestion.contentFormat || 'PLAIN_TEXT'}}" />

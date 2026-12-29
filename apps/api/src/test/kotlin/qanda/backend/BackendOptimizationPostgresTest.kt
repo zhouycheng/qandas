@@ -230,6 +230,8 @@ class BackendOptimizationPostgresTest : PostgresFixture() {
             setup.execute("ANALYZE practice_session");jdbc.execute("ANALYZE practice_item");jdbc.execute("ANALYZE practice_result")
             val params=mapOf<String,Any?>("userId" to learner.id)
             val old: OverviewRow=baseline("LearningReadMapper.overview",params)
+            // 旧口径把上次答对的错题单列，新错题本保留到用户手动清空。
+            old.wrongBookCount += old.masteredCount
             assertEquals(json.valueToTree<JsonNode>(old),json.valueToTree<JsonNode>(reads.overview(learner.id)))
             val statsParams=mapOf<String,Any?>("f" to all)
             val oldStats: StatsRow=baseline("LearningMapper.stats",statsParams);val current=learningMapper.stats(all)
@@ -249,6 +251,7 @@ class BackendOptimizationPostgresTest : PostgresFixture() {
                 assertEquals(totals.rightCount,result.rightCount);assertEquals(totals.wrongCount,result.wrongCount)
                 // 冻结查询不含可练习数量。本组数据只有一个公开题库，所有题目均启用。
                 facets.single().apply {
+                    lastCorrectCount=if(kind=="WRONG") old.masteredCount else old.correctCount
                     practicedCount=totals.practicedCount
                     availablePracticedCount=totals.practicedCount
                     availableCount=totals.total

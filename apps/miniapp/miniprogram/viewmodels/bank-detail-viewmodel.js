@@ -1,22 +1,18 @@
-const { buildBankView, buildChapterRows, groupChapterRows, chapterMetaText } = require('../models/bank-detail-presentation.js');
+const { buildBankView, buildChapterRows, groupChapterRows, buildSearchRows, chapterMetaText } = require('../models/bank-detail-presentation.js');
 const practiceRepository = require('../repositories/practice-repository.js');
 const { PracticePresetsViewModel } = require('./practice-presets-viewmodel.js');
-const { defaultPreset, validCount, validDuration, routeForPreset, feedbackForMode, feedbackLabel, orderLabel } = require('../utils/practice-presets.js');
+const { defaultPreset, routeForPreset, feedbackForMode, feedbackLabel, orderLabel } = require('../utils/practice-presets.js');
 const { preparePracticeRoute, routeQuery } = require('../repositories/practice-launch.js');
 const { summarizeBankProgress, summarizeSubjectProgress } = require('../utils/practice-progress.js');
 const MAX_KEYWORD_LENGTH = 20;
-const { DEFAULT_DURATION_MINUTES, MODE_OPTIONS, DURATION_OPTIONS, DEFAULT_SHEET, resolveModeValue, resolveRouteMode, buildPracticeConfig } = require('../models/bank-practice-config.js');
+const { MODE_OPTIONS, DEFAULT_SHEET, resolveModeValue, resolveRouteMode, buildPracticeConfig } = require('../models/bank-practice-config.js');
 function getInitialBankDetailViewData() {
     return {
         subjectId: '',
         subject: null,
         subjects: [],
         stats: null,
-        // 左栏：'recent' = 最近在刷，'subject' = 某个科目
-        railMode: 'subject',
-        recentSubjectId: '',
-        recentSubjectName: '',
-        // 右栏章节列表（按当前面板的科目）
+        // 当前科目的章节列表
         rows: [],
         chapterGroups: [],
         showBankTitles: false,
@@ -26,17 +22,15 @@ function getInitialBankDetailViewData() {
         searchActive: false,
         searchResults: [],
         searchEmptyText: '',
-        // 筛选：只看没刷完的章节
+        searchLoading: false,
+        searchError: '',
+        searchHasMore: false,
         // 答题配置抽屉
         configSheetVisible: false,
         configTitle: '答题配置',
-        configSubtitle: '',
-        configTargetName: '',
         sheetMode: DEFAULT_SHEET.mode,
-        sheetModeDescription: MODE_OPTIONS[0].description,
         sheetFeedback: DEFAULT_SHEET.feedback,
         sheetOrder: DEFAULT_SHEET.order,
-        sheetDuration: DEFAULT_SHEET.duration,
         sheetOnlyWrong: DEFAULT_SHEET.onlyWrong,
         sheetWrongCount: 0,
         sheetBanks: [],
@@ -44,11 +38,10 @@ function getInitialBankDetailViewData() {
         sheetSomeBanksSelected: false,
         sheetStartDisabled: false,
         modeOptions: MODE_OPTIONS,
-        durationOptions: DURATION_OPTIONS,
-        sheetStartText: '开始答题',
+        sheetStartText: '开始练习',
+        sheetStartSummary: '',
         mode: 'order',
         isViewMode: false,
-        selectedDuration: DEFAULT_DURATION_MINUTES,
         routeLoadingVisible: false,
         routeLoadingTitle: '正在开始练习',
         routeLoadingDescription: ''
@@ -59,12 +52,12 @@ class BankDetailViewModel {
         const normalizedOptions = options || {};
         this.repository = normalizedOptions.repository || practiceRepository;
         this.storage = normalizedOptions.storage || null;
-        this.railMode = 'subject';
         this.sheet = Object.assign({}, DEFAULT_SHEET);
         this.sheetTarget = null;
     }
     beginFilterRefresh() {
         this.filterSnapshot = Object.assign({}, this.projectRemote(), { catalogSwitching: true, catalogError: '' });
+        this.refreshSnapshot = null;
         this.filterIdentity = this.repository.getAuth(this.storage).token;
     }
     cancelFilterRefresh() { this.filterSnapshot = null; }
@@ -102,6 +95,8 @@ class BankDetailViewModel {
     }
     async openPublicBank(bankId, options) {
         const revision = this.catalogRevision = (this.catalogRevision || 0) + 1;
+        this.filterSnapshot = null;
+        this.refreshSnapshot = null;
         const bank = await this.repository.loadRemoteBank(this.storage, bankId, options);
         if (revision !== this.catalogRevision) return null;
         if (!bank) throw new Error('题库已失效，请返回题库首页');
@@ -109,12 +104,12 @@ class BankDetailViewModel {
         this.directBankId = bank.id;
         await this.repository.loadRemoteChapters(this.storage, bank.id, options);
         if (revision !== this.catalogRevision) return null;
-        const subjects = this.repository.getSubjectSummaries();
+        const subjects = this.catalogSubjects(bank.id);
         const detail = this.repository.getSubjectDetail(bank.subjectId);
         return { data: Object.assign(this.buildViewData(subjects, Object.assign({}, detail, { banks: detail.banks.filter(item => item.id === bank.id) })), { catalogLoading: false, catalogError: '', catalogHasMore: false }) };
     }
-    catalogSubjects() {
-        return this.repository.getCatalogSubjects ? this.repository.getCatalogSubjects() : this.repository.getSubjectSummaries();
+    catalogSubjects(directBankId) {
+        return this.repository.getCatalogSubjects ? this.repository.getCatalogSubjects(directBankId) : this.repository.getSubjectSummaries();
     }
     projectRemote() {
         if (this.filterSnapshot && this.filterIdentity === this.repository.getAuth(this.storage).token) return this.filterSnapshot;
@@ -124,7 +119,7 @@ class BankDetailViewModel {
             return Object.assign({}, this.refreshSnapshot, { catalogLoading: false, catalogError: state.error || '' });
         }
         this.refreshSnapshot = null;
-        const subjects = this.directBankId ? this.repository.getSubjectSummaries() : this.catalogSubjects();
+        const subjects = this.catalogSubjects(this.directBankId);
         const id = subjects.some(subject => subject.id === this.currentSubjectId) ? this.currentSubjectId : (subjects[0] || {}).id;
         const detail = this.repository.getSubjectDetail(id);
         const current = this.repository.getRemoteCatalogPage({ subjectId: id, page: this.remotePage || 1 });
@@ -135,7 +130,6 @@ class BankDetailViewModel {
         }
         if (this.directBankId) { ids.clear(); ids.add(this.directBankId); }
         const data = detail ? this.buildViewData(subjects, Object.assign({}, detail, { banks: detail.banks.filter(bank => ids.has(bank.id)) })) : { subject: null, subjectId: '', subjects: [], rows: [], chapterGroups: [], stats: null };
-        ['searchKeyword', 'searchActive', 'searchResults', 'searchEmptyText', 'configSheetVisible'].forEach(key => delete data[key]);
         const subjectState = this.repository.getRemoteSubjectPage(this.remoteSubjectPage || 1);
         const subjectPage = subjectState.data;
         const chapterStates = Array.from(ids).map(bankId => this.repository.getRemoteResourceState('chapters:' + bankId));
@@ -161,11 +155,18 @@ class BankDetailViewModel {
     loadMoreSubjects() {
         if (this.loadingMoreSubjects)
             return this.loadingMoreSubjects;
+        const revision = this.catalogRevision;
+        const needsSelection = !this.currentSubjectId && !this.directBankId;
         const current = this.repository.getRemoteSubjectPage(this.remoteSubjectPage || 1);
         if (!current.error)
             this.remoteSubjectPage = (this.remoteSubjectPage || 1) + 1;
         this.loadingMoreSubjects = this.repository.loadRemoteSubjects(this.storage, { page: this.remoteSubjectPage })
-            .then(() => ({ data: this.projectRemote() })).catch(() => ({ data: this.projectRemote() }))
+            .then(page => {
+                if (revision !== this.catalogRevision) return null;
+                // 旧接口的前几页可能全部被过滤，首次出现可见科目时还需加载题库和章节。
+                if (needsSelection && page && page.items.length) return this.refreshRemote(page.items[0].id);
+                return { data: this.projectRemote() };
+            }).catch(() => ({ data: this.projectRemote() }))
             .finally(() => { this.loadingMoreSubjects = null; });
         return this.loadingMoreSubjects;
     }
@@ -173,16 +174,14 @@ class BankDetailViewModel {
         return getInitialBankDetailViewData();
     }
     load(subjectId) {
-        const subjects = this.repository.getSubjectSummaries();
+        const subjects = this.catalogSubjects();
         const firstSubjectId = subjects.length ? subjects[0].id : '';
         // 题库是 tabBar 页面，参数失效时不能靠「返回」兜底，
         // 因此回落到第一个科目，避免停在一个空工作台。
-        const detail = this.repository.getSubjectDetail(subjectId || firstSubjectId) ||
-            this.repository.getSubjectDetail(firstSubjectId);
+        const detail = this.repository.getSubjectDetail(subjects.some(item => item.id === subjectId) ? subjectId : firstSubjectId);
         if (!detail) {
             return { data: { catalogLoading: true } };
         }
-        this.railMode = 'subject';
         this.sheet = Object.assign({}, DEFAULT_SHEET);
         this.sheetTarget = null;
         return {
@@ -192,52 +191,14 @@ class BankDetailViewModel {
     switchSubject(subjectId) {
         if (this.currentSubjectId !== subjectId)
             this.remotePage = 1;
+        const subjects = this.catalogSubjects();
         const detail = this.repository.getSubjectDetail(subjectId);
-        if (!detail) {
+        if (!detail || !subjects.some(item => item.id === subjectId)) {
             return null;
         }
-        this.railMode = 'subject';
-        return {
-            data: this.buildViewData(this.repository.getSubjectSummaries(), detail)
-        };
-    }
-    /** 「最近在刷」定位到最近练习记录所属的科目。 */
-    enterRecent(loaded) {
-        if (!loaded) {
-            return this.repository.refreshRemote(this.storage, 'recent').then(async () => {
-                const recent = this.repository.getRemoteRecent(this.storage)[0];
-                if (!recent)
-                    return { command: { type: 'toast', title: '还没有练习记录' } };
-                const bank = await this.repository.loadRemoteBank(this.storage, recent.questionBankId);
-                await this.refreshRemote(bank.subjectId);
-                this.railMode = 'recent';
-                return { data: this.projectRemote() };
-            });
-        }
-        const subjects = this.repository.getSubjectSummaries();
-        const recent = this.resolveRecentSubject(subjects);
-        const detail = this.repository.getSubjectDetail(recent ? recent.subjectId : '') ||
-            this.repository.getSubjectDetail(subjects.length ? subjects[0].id : '');
-        if (!detail) {
-            return null;
-        }
-        this.railMode = 'recent';
         return {
             data: this.buildViewData(subjects, detail)
         };
-    }
-    /** 回到当前所在面板（不切换 rail 语义），页面 onShow 刷新用 */
-    refresh(state) {
-        const current = state || {};
-        if (current.railMode === 'recent') {
-            return this.enterRecent();
-        }
-        return this.switchSubject(current.subjectId) || this.load(current.subjectId);
-    }
-    resolveRecentSubject(subjects) {
-        const recent = this.repository.getRemoteRecent(this.storage)[0];
-        const subject = recent && subjects.find(item => item.banks.some(bank => bank.id === recent.questionBankId));
-        return subject ? { subjectId: subject.id, scopeKey: recent.questionBankId } : null;
     }
     safeProgress() {
         try {
@@ -271,8 +232,7 @@ class BankDetailViewModel {
                     isComplete: !!bankStats && bankStats.progressPercent >= 100
                 }];
         });
-        const recent = this.resolveRecentSubject(subjects);
-        return buildBankView(subjects, detail, { subjectStats, rows, recent, railMode: this.railMode, chapterGroups: this.groupChapterRows(rows), sheet: this.buildSheetData() });
+        return buildBankView(subjects, detail, { subjectStats, rows, chapterGroups: this.groupChapterRows(rows) });
     }
     buildChapterRows(detail, bank) { return buildChapterRows(detail, bank, this.repository.getRemoteChapters(this.storage, bank.id)); }
     groupChapterRows(rows) { return groupChapterRows(rows, this.repository.getSubjectDetail(this.currentSubjectId)); }
@@ -288,26 +248,30 @@ class BankDetailViewModel {
                 if (request !== this.searchRequest || this.remoteSearchText !== text)
                     return null;
                 const page = this.repository.getRemoteCatalogPage({ keyword: text, page: pageNumber }).data;
-                this.remoteSearchPage = pageNumber;
                 const groups = await Promise.all((page && page.items || []).map(async (bank) => {
                     await this.repository.loadRemoteChapters(this.storage, bank.id);
-                    return this.buildChapterRows({ id: bank.subjectId, banks: [bank] }, Object.assign({}, bank, { questionCount: bank.activeQuestionCount }))
-                        .filter(row => `${bank.name}${row.title}`.toLowerCase().includes(text.toLowerCase()))
-                        .map(row => Object.assign({}, row, { subjectName: bank.subjectName, bankName: bank.name, chapterTitle: row.title }));
+                    const rows = this.buildChapterRows({ id: bank.subjectId }, Object.assign({}, bank, { questionCount: bank.activeQuestionCount }));
+                    return buildSearchRows(bank, rows, text);
                 }));
                 if (request !== this.searchRequest || this.remoteSearchText !== text)
                     return null;
                 const rows = groups.flat();
+                this.remoteSearchPage = pageNumber;
                 this.remoteSearchResults = pageNumber === 1 ? rows : (this.remoteSearchResults || []).concat(rows);
                 return { data: { searchActive: true, searchResults: this.remoteSearchResults, searchHasMore: !!page && page.total > pageNumber * 20, searchEmptyText: this.remoteSearchResults.length ? '' : `没有匹配「${text}」的章节` } };
             });
         }
         this.remoteSearchText = '';
+        this.remoteSearchPage = 0;
+        this.remoteSearchResults = [];
         return {
             data: {
                 searchKeyword: '',
                 searchActive: false,
                 searchResults: [],
+                searchHasMore: false,
+                searchLoading: false,
+                searchError: '',
                 searchEmptyText: ''
             }
         };
@@ -346,6 +310,8 @@ class BankDetailViewModel {
         return this.buildConfigOpenResult();
     }
     openBankConfig(subjectId, bankId, chapterId) {
+        const needsChapters = this.currentSubjectId === subjectId && this.repository.getRemoteChapters &&
+            !this.repository.getRemoteChapters(this.storage, bankId);
         return Promise.all([
             this.repository.loadRemoteBank(this.storage, bankId),
             this.repository.loadRemoteChapters(this.storage, bankId)
@@ -358,8 +324,11 @@ class BankDetailViewModel {
             if (!result || !this.sheetTarget)
                 return null;
             this.sheetTarget.chapters = chapters || [];
-            this.setSheetChapter(chapterId || '');
-            return Object.assign({}, result, { data: Object.assign({}, result.data, this.buildSheetData()) });
+            const sheet = this.setSheetChapter(chapterId || '');
+            // 首次由链接进入时，章节可能随配置一同到达。只补齐当前目录，跨科搜索保留原位置。
+            const catalog = needsChapters && this.currentSubjectId === bank.subjectId && !this.remoteSearchText
+                ? this.projectRemote() : {};
+            return { data: Object.assign(catalog, result.data, sheet.data) };
         });
     }
     async restorePendingPractice() {
@@ -386,6 +355,8 @@ class BankDetailViewModel {
         return this.openConfig({ type: 'subject', subjectId });
     }
     async openRemoteSubjectConfig(subjectId) {
+        if (this.directBankId && subjectId === this.currentSubjectId && !this.catalogSubjects().some(item => item.id === subjectId))
+            return this.openBankConfig(subjectId, this.directBankId);
         const banks = [];
         let page = 1, result;
         do {
@@ -418,6 +389,7 @@ class BankDetailViewModel {
             this.sheet.bankIds = selected.length === banks.length ? [] : banks.map(bank => bank.id);
         else if (banks.some(bank => bank.id === bankId))
             this.sheet.bankIds = selected.includes(bankId) ? selected.filter(id => id !== bankId) : selected.concat(bankId);
+        delete this.sheet.availableCount;
         if (!this.wrongCountFor(this.sheetTarget))
             this.sheet.onlyWrong = false;
         return { data: this.buildSheetData() };
@@ -431,19 +403,9 @@ class BankDetailViewModel {
             const preset = defaultPreset(preferences);
             this.sheet = Object.assign(this.sheet, preset, { presetId: preset.id, presetName: preset.name, mockSelection: !!this.mockSelection, presets: preferences.practicePresets.filter(p => !this.mockSelection || p.mode === 'test') });
         }
-        if (this.mockSelection) Object.assign(this.sheet, { mode: 'test', count: 'ALL', duration: 45, onlyWrong: false, durationError: '' });
-        this.remoteSearchText = '';
-        const subjects = this.repository.getSubjectSummaries();
-        const detail = this.repository.getSubjectDetail(this.sheetTarget.subjectId);
-        this.railMode = 'subject';
-        return {
-            data: Object.assign(this.buildViewData(subjects, detail), this.buildSheetData(), {
-                configSheetVisible: true,
-                searchKeyword: '',
-                searchActive: false,
-                searchResults: []
-            })
-        };
+        if (this.mockSelection) Object.assign(this.sheet, { mode: 'test', count: 'ALL', duration: 45, onlyWrong: false });
+        // 弹层的练习范围独立于下面的科目和搜索结果。
+        return { data: Object.assign(this.buildSheetData(), { configSheetVisible: true }) };
     }
     closeConfig() {
         this.scopeRevision = (this.scopeRevision || 0) + 1;
@@ -456,42 +418,37 @@ class BankDetailViewModel {
         };
     }
     customSheet() { this.sheet.presetId = ''; this.sheet.presetName = '自定义'; }
-    setSheetCount(count) {
-        if (!validCount(count)) return null;
-        this.sheet.count = count; this.customSheet();
-        return { data: this.buildSheetData() };
-    }
     setSheetMode(mode) {
-        if (this.mockSelection) return null;
-        this.sheet.mode = resolveModeValue(mode); this.sheet.feedback = feedbackForMode({ mode: this.sheet.mode }); this.sheet.durationError = ''; this.customSheet();
+        if (this.mockSelection || this.sheet.mode === mode) return null;
+        // 模拟考和背题的固定规则由模式决定，切回练习时保留学生刚才的选择。
+        this.sheet.mode = resolveModeValue(mode);
+        this.customSheet();
         return { data: this.buildSheetData() };
     }
     setSheetFeedback(value) {
-        if (this.mockSelection || this.sheet.mode !== 'practice' || !['IMMEDIATE', 'AFTER_FINISH'].includes(value)) return null;
+        if (this.mockSelection || this.sheet.mode !== 'practice' || !['IMMEDIATE', 'AFTER_FINISH'].includes(value) || this.sheet.feedback === value) return null;
         this.sheet.feedback = value; this.customSheet();
         return { data: this.buildSheetData() };
     }
     setSheetOrder(value) {
-        if (this.mockSelection || this.sheet.mode !== 'practice' || !['order', 'random'].includes(value)) return null;
+        if (this.mockSelection || this.sheet.mode !== 'practice' || !['order', 'random'].includes(value) || this.sheet.order === value) return null;
         this.sheet.order = value; this.customSheet();
         return { data: this.buildSheetData() };
     }
     selectSheetPreset(index) {
         const preset = (this.sheet.presets || [])[index];
         if (!preset) return null;
-        Object.assign(this.sheet, preset, { presetId: preset.id, presetName: preset.name, durationCustom: false, durationError: '' });
+        Object.assign(this.sheet, preset, { presetId: preset.id, presetName: preset.name });
         return { data: this.buildSheetData() };
     }
     saveSheetPreset() {
         if (!this.sheetTarget) return null;
-        if (this.sheet.mode !== 'view' && this.sheet.durationError) return { command: { type: 'toast', title: this.sheet.durationError } };
-        const config = this.buildSheetData();
-        const countLabel = config.sheetCount === 'ALL' ? '全部' : (config.countOptions.findIndex(option => option.value === config.sheetCount) + 1) + '档';
-        const modeLabel = MODE_OPTIONS.find(option => option.value === this.sheet.mode).label;
-        const durationLabel = this.sheet.mode === 'view' || !this.sheet.duration ? '不限时' : this.sheet.duration + '分钟';
-        const name = `${modeLabel}${this.sheet.mode === 'practice' ? '·' + feedbackLabel(this.sheet) + '·' + orderLabel(this.sheet) : ''} - ${countLabel} - ${durationLabel}`;
+        const parts = [MODE_OPTIONS.find(option => option.value === this.sheet.mode).label];
+        if (this.sheet.mode === 'practice') parts.push(feedbackLabel(this.sheet), orderLabel(this.sheet));
+        if (this.sheet.count !== 'ALL') parts.push(this.sheet.count + '题');
+        if (this.sheet.mode !== 'view' && this.sheet.duration) parts.push(this.sheet.duration + '分钟');
         const editor = new PracticePresetsViewModel({ storage: this.storage, repository: this.repository });
-        const result = editor.createFromConfig(name, this.sheet);
+        const result = editor.createFromConfig(parts.join('·'), this.sheet);
         if (!result.value) return { command: { type: 'toast', title: result.data.error } };
         this.sheet.presets = this.repository.getPreferences(this.storage).practicePresets;
         Object.assign(this.sheet, { presetId: result.value.id, presetName: result.value.name });
@@ -502,26 +459,15 @@ class BankDetailViewModel {
         this.sheet.chapterId = id || '';
         return { data: this.buildSheetData() };
     }
-    selectDuration(value) {
-        this.customSheet();
-        this.sheet.durationCustom = value === 'custom';
-        if (value !== 'custom') {
-            if (!validDuration(Number(value))) return null;
-            this.sheet.duration = Number(value); this.sheet.durationError = '';
-        } else if (!this.sheet.duration) this.sheet.durationError = '请输入 1～1440 的整数分钟';
-        return { data: this.buildSheetData() };
-    }
-    setCustomDuration(value) {
-        this.sheet.duration = Number(value); this.customSheet();
-        this.sheet.durationError = /^\d+$/.test(value) && validDuration(Number(value)) && Number(value) > 0 ? '' : '请输入 1～1440 的整数分钟';
-        return { data: { sheetDurationError: this.sheet.durationError, sheetStartDisabled: this.buildSheetData().sheetStartDisabled } };
-    }
     async refreshSheetScope() {
         const target = this.sheetTarget;
         if (!target) return null;
         const selected = this.selectedBanks();
-        if (target.banks && !selected.length) { this.sheet.availableCount = 0; return { data: this.buildSheetData() }; }
         const revision = this.scopeRevision = (this.scopeRevision || 0) + 1;
+        if (target.banks && !selected.length) {
+            Object.assign(this.sheet, { availableCount: 0, scopeLoading: false, scopeError: '' });
+            return { data: this.buildSheetData() };
+        }
         const bankId = selected.length ? selected[0].id : target.bankId;
         this.sheet.scopeLoading = true; this.sheet.scopeError = '';
         try {
@@ -549,6 +495,7 @@ class BankDetailViewModel {
             };
         }
         this.sheet.onlyWrong = !!onlyWrong;
+        delete this.sheet.availableCount;
         return {
             data: this.buildSheetData()
         };
@@ -578,7 +525,6 @@ class BankDetailViewModel {
         const selected = this.selectedBanks();
         if (target.banks && !selected.length) return { command: { type: 'toast', title: '请至少选择一个题库' } };
         if (selected.length > 100) return { command: { type: 'toast', title: '每次最多选择 100 个题库' } };
-        if (this.sheet.durationError && this.sheet.mode !== 'view') return { command: { type: 'toast', title: this.sheet.durationError } };
         return this.createConfiguredPractice(target, selected);
     }
     async createConfiguredPractice(target, selected) {
@@ -602,6 +548,5 @@ class BankDetailViewModel {
 }
 module.exports = {
     BankDetailViewModel,
-    DEFAULT_DURATION_MINUTES,
     MODE_OPTIONS,
 };

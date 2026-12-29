@@ -39,6 +39,29 @@ async function main() {
   const resume = vm.buildResumablePractice()
   assert.equal(resume.title, '课程一')
   assert.equal(resume.url, '/page/practice/index?sessionId=draft%20%2F1')
+  assert.equal(resume.positionPercent, null)
+  assert.equal(resume.questionCount, 0)
+  Object.assign(saved, { config: { bankId: 'bank', title: '复习', mode: 'order' }, questionCount: 70, currentIndex: 3, durationSeconds: 15 })
+  const current = vm.buildResumablePractice()
+  assert.equal(current.modeText, '顺序练习')
+  assert.equal(current.elapsedText, '已用 0:15')
+  assert.equal(current.currentNumber, 4)
+  assert.equal(current.positionPercent, 5.71, '标记上次停留的题号')
+  assert.equal(current.metaText, '顺序练习 · 第 4 / 70 题 · 已用 0:15')
+  saved.currentIndex = 69
+  assert.equal(vm.buildResumablePractice().positionPercent, 100)
+  for (const index of [undefined, -1, 70]) {
+    saved.currentIndex = index
+    const partial = vm.buildResumablePractice()
+    assert.equal(partial.positionPercent, null)
+    assert.equal(partial.currentNumber, 0)
+    assert.equal(partial.metaText, '顺序练习 · 共 70 题 · 已用 0:15')
+  }
+  saved.currentIndex = 0
+  const trial = new SubjectListViewModel({ repository: { ...vm.repository, getAuth: () => ({ loggedIn: false }) } }).buildResumablePractice()
+  assert.equal(trial.modeText, '本机试答 · 顺序练习')
+  assert.equal(trial.currentNumber, 1)
+  assert.equal(trial.elapsedText, '')
   let pageDefinition, result
   global.Page = value => { pageDefinition = value }
   require('../miniprogram/page/subject-list/index.js')

@@ -1,5 +1,22 @@
 const KEY = 'qandaCatalogFilters'
-const GRADES = ['全部年级', '大一', '大二', '大三', '大四', '已毕业']
+const GRADES = ['不选年级', '大一', '大二', '大三', '大四', '已毕业']
+const NO_COLLEGE = { id: '', name: '不选学院' }
+const NO_MAJOR = { id: '', name: '不选专业' }
+
+// 只有课程未限定的字段可以忽略。接口会将专业所属学院补到同一条分类中。
+function matches(categories, selection) {
+  return !categories || !categories.length || categories.some(group =>
+    (!group.collegeId || group.collegeId === selection.collegeId) &&
+    (!group.majorId || group.majorId === selection.majorId) &&
+    (group.grade == null || group.grade === selection.grade))
+}
+
+// 兼容仍按“未选择即全部”返回数据的服务。多页结果保留服务端页界，避免漏读后续页。
+function visiblePage(data, selection) {
+  const items = data.items.filter(item => matches(item.categories, selection))
+  if (items.length === data.items.length) return data
+  return { ...data, items, total: data.total <= selection.pageSize ? items.length : data.total }
+}
 function normalize(value) {
   value = value && typeof value === 'object' ? value : {}
   const collegeId = typeof value.collegeId === 'string' ? value.collegeId : ''
@@ -61,6 +78,6 @@ async function options(storage) {
       value = Object.assign({}, value, { majorId: '' }); invalid = true
     }
   }
-  return { colleges: [{ id: '', name: '全部学院' }].concat(colleges.data), majors: [{ id: '', name: '全部专业' }].concat(majors), value, invalid }
+  return { colleges: [NO_COLLEGE].concat(colleges.data), majors: [NO_MAJOR].concat(majors), value, invalid }
 }
-module.exports = { KEY, GRADES, read, query, save, toggle, toggleState, options }
+module.exports = { KEY, GRADES, NO_COLLEGE, NO_MAJOR, matches, visiblePage, read, query, save, toggle, toggleState, options }

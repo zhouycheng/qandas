@@ -31,6 +31,8 @@ class Major {
 
 @TableName("subject")
 class Subject {
+    @TableLogic(value = "null", delval = "now()")
+    var deletedAt: Instant? = null
     @TableId(type = IdType.INPUT)
     var id: UUID? = null
     var name: String = ""

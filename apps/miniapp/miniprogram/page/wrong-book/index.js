@@ -2,14 +2,12 @@ const navigation = require('../../utils/navigation.js')
 const { withPageLifecycle } = require('../../utils/page-lifecycle.js')
 const { WrongBookViewModel } = require('../../viewmodels/wrong-book-viewmodel.js')
 const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
-const sheetTitles = { stats: '全部科目统计', scope: '选择科目或题库', sort: '排序方式', filter: '筛选客观错题', practice: '选择重练科目' }
-
 function startPractice(page, target = {}) {
   if (page.launch) return
   const result = page.viewModel.createPracticeCommand(target)
   if (!result || !result.then) return page.applyViewModelResult(result)
   const launch = page.launch = {}
-  page.setData({ starting: target.id || 'group', sheet: '' })
+  page.setData({ starting: target.id || (page.data.directory ? target.subjectId : 'group') })
   return result.then(value => {
     if (page.launch !== launch) return
     page.applyViewModelResult(value)
@@ -23,7 +21,7 @@ function startPractice(page, target = {}) {
 }
 
 Page(withPageLifecycle({
-  data: { ...WrongBookViewModel.getInitialData(), sheet: '', panel: '', sheetTitle: '', starting: '', clearing: false },
+  data: { ...WrongBookViewModel.getInitialData(), starting: '', clearing: false },
 
   onLoad(options) {
     this.viewModel = new WrongBookViewModel({
@@ -39,7 +37,7 @@ Page(withPageLifecycle({
     }
 
     this.viewModel.readPreferences()
-    this.applyViewModelResult(this.viewModel.refresh({}))
+    this.applyViewModelResult(this.viewModel.refresh())
     this.applyViewModelResult(this.viewModel.refreshRemote())
   },
 
@@ -58,83 +56,43 @@ Page(withPageLifecycle({
       return
     }
 
-    if (this.launch || this.data.sheet) return
+    if (this.launch) return
     return this.applyViewModelResult(this.viewModel.reload())
-  },
-
-  applyCollectionChange(result) {
-    if (!result) return
-    this.applyViewModelResult(result)
-    wx.pageScrollTo({ scrollTop: 0, duration: 0 })
-    return this.applyViewModelResult(this.viewModel.refreshRemote())
   },
 
   handleRetryLoad() { return this.applyViewModelResult(this.viewModel.refreshRemote({ force: true })) },
 
-  handleSubjectPick(e) {
-    if (this.launch) return
-    const { id, bank } = e.currentTarget.dataset
-    this.handleCloseSheet()
-    if (id === this.data.subjectFilter && (bank || '') === this.data.bankFilter) return
-    return this.applyCollectionChange(this.viewModel.setSubject(id, bank))
-  },
-
-  handleSheetTap(e) {
-    if (this.launch) return
-    const sheet = e.currentTarget.dataset.sheet
-    this.setData({ sheet, panel: sheet, sheetTitle: sheetTitles[sheet] })
-  },
-
-  handleCloseSheet() { this.setData({ sheet: '' }) },
-
-  handleTabTap(e) {
-    const key = e.currentTarget.dataset.key
-    if (this.launch || this.data.activeChip === key) return
-    return this.applyCollectionChange(this.viewModel.setChip(key))
-  },
-
-  handleFilterPick(e) {
-    const { key } = e.currentTarget.dataset
-    if (!this.data.sheet || this.launch) return
-    const sort = this.data.sheet === 'sort'
-    this.handleCloseSheet()
-    if (sort && this.data.sort === key) return
-    return this.applyCollectionChange(sort ? this.viewModel.toggleSort() : this.viewModel.setChip(key))
-  },
-
-  handleReset() {
-    if (!this.launch) return this.applyCollectionChange(this.viewModel.clearFilters())
+  handleSubjectTap(e) {
+    const id = e.currentTarget.dataset.id
+    if (this.launch || !id) return
+    navigation.navigateTo({ url: `/page/wrong-book/index?type=${this.data.type}&subjectId=${encodeURIComponent(id)}` })
   },
 
   handleEmptyAction() {
     if (this.data.collectionError) return this.handleRetryLoad()
-    const target = this.data.empty.target
-    if (target === 'reset') return this.handleReset()
-    if (target === 'catalog') return navigation.switchTab({ url: '/page/bank-detail/index' })
-    return this.applyCollectionChange(this.viewModel.setChip(target))
-  },
-
-  handlePickMode() {
-    if (!this.launch) this.applyViewModelResult(this.viewModel.togglePicking())
+    if (this.data.empty.back) return wx.navigateBack()
+    return navigation.switchTab({ url: '/page/bank-detail/index' })
   },
 
   handleClearBook() {
-    const favorite = this.data.type === 'favorite'
-    if (this.launch || this.data.sheet || !(favorite ? this.data.totalCount : this.data.objectiveCount || this.data.subjectiveCount)) return
-    const clear = favorite ? this.viewModel.prepareClearFavorites() : this.viewModel.prepareClearWrongBook()
-    this.confirmChange(clear, favorite ? '清空收藏本？' : '清空错题本？', favorite
-      ? '将清空所有科目的全部收藏，无法撤销。错题本、练习记录和成绩会保留。'
-      : '将清空所有科目的客观错题和主观复习，无法撤销。练习记录、成绩和收藏会保留。', true)
+    const { subject, type } = this.data
+    if (this.launch || !subject || !subject.count) return
+    const label = type === 'favorite' ? '收藏' : '错题'
+    this.confirmChange(this.viewModel.prepareCollectionChange(null, subject), '清空这门课的' + label + '？',
+      `将移除「${subject.name}」的全部 ${subject.count} 道${label}，无法撤销。其他科目、练习记录和成绩会保留。`, true)
   },
 
   handleRemoveTap(e) {
     const id = e.currentTarget.dataset.id
     if (this.launch || this.data.type !== 'favorite' || !id) return
-    this.confirmChange(this.viewModel.prepareCollectionChange(id), '取消收藏？', '将这道题从收藏本移除，练习记录会保留。', false)
+    this.confirmChange(this.viewModel.prepareCollectionChange(id, this.data.subject), '取消收藏？', '将这道题从收藏本移除，练习记录会保留。', false)
   },
 
   confirmChange(change, title, content, clearAll) {
-    if (!change) return
+    if (!change) {
+      this.applyViewModelResult(this.viewModel.refresh())
+      return wx.showToast({ title: '题目已更新，请重新确认', icon: 'none' })
+    }
     const action = this.launch = {}
     const release = () => {
       if (this.launch !== action) return
@@ -143,7 +101,7 @@ Page(withPageLifecycle({
     }
     wx.showModal({
       title, content,
-      confirmText: clearAll ? '全部清空' : '取消收藏',
+      confirmText: clearAll ? '确认清空' : '取消收藏',
       confirmColor: '#d32f45',
       fail: release,
       success: async ({ confirm }) => {
@@ -163,14 +121,10 @@ Page(withPageLifecycle({
     })
   },
 
-  handleClearPicks() {
-    if (!this.launch) this.applyViewModelResult(this.viewModel.clearPicks())
-  },
-
   handleRedo(e) { return startPractice(this, { id: e.currentTarget.dataset.id }) },
 
   handleStartSubject(e) {
-    if (this.data.sheet === 'practice') return startPractice(this, { subjectId: e.currentTarget.dataset.id })
+    return startPractice(this, { subjectId: e.currentTarget.dataset.id })
   },
 
   onReachBottom() { if (!this.data.loadMoreError) return this.handleLoadMore() },
@@ -179,7 +133,7 @@ Page(withPageLifecycle({
     if (this.launch) return
     const pending = this.viewModel.loadMore()
     if (!pending) return
-    this.applyViewModelResult(this.viewModel.refresh({}))
+    this.applyViewModelResult(this.viewModel.refresh())
     return this.applyViewModelResult(pending)
   },
 
@@ -188,15 +142,16 @@ Page(withPageLifecycle({
 
     if (!questionId || this.launch) return
     const row = (this.data.items || []).find(item => item.id === questionId)
-    if (row && !row.available) return wx.showToast({ title: '这道题暂不可用', icon: 'none' })
-    if (this.data.picking) return this.applyViewModelResult(this.viewModel.toggleQuestion(questionId))
+    if (!row || !row.available) return wx.showToast({ title: '这道题暂不可用', icon: 'none' })
 
     navigation.navigateTo({
       url: `/page/question-detail/index?id=${encodeURIComponent(questionId)}${this.data.type === 'wrong' ? '&latest=1' : ''}`
     })
   },
 
-  handleFooterTap() { return startPractice(this) },
+  handleFooterTap() {
+    if (this.data.subject) return startPractice(this, { subjectId: this.data.subject.id })
+  },
 
   applyViewModelResult(result) {
     if (result && typeof result.then === 'function') {
@@ -218,12 +173,8 @@ Page(withPageLifecycle({
       return
     }
 
-    if (result.command.type === 'pickSubject') {
-      this.setData({ sheet: 'practice', panel: 'practice', sheetTitle: this.data.type === 'favorite' ? '选择练习科目' : sheetTitles.practice })
-      return
-    }
-
     if (result.command.type === 'toast') {
+      if (result.command.back) wx.navigateBack()
       wx.showToast({
         title: result.command.title || '操作完成',
         icon: 'none'
@@ -232,9 +183,7 @@ Page(withPageLifecycle({
     }
 
     if (result.command.type === 'navigate' && result.command.url) {
-      navigation.navigateTo({ url: result.command.url, success: () => {
-        if (this.data.picking) this.applyViewModelResult(this.viewModel.togglePicking())
-      } })
+      navigation.navigateTo({ url: result.command.url })
     }
   }
 }))

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { render, fireEvent, screen, cleanup, within } from '@testing-library/react'
+import { act, render, fireEvent, screen, cleanup, within } from '@testing-library/react'
 import { App } from './App'
 import { QuestionBody } from './QuestionBody'
 import { Report } from './Report'
@@ -46,7 +46,7 @@ it('切换练习预设会应用题量、时限和出题规则，确认前不开�
   fireEvent.click(presets)
   const list = within(screen.getByRole('listbox'))
   const daily = list.getByRole('option', {selected:true})
-  expect(daily.textContent).toMatch(/日常练习.*顺序.*即时反馈.*20 题.*不限时/)
+  expect(daily.textContent).toMatch(/日常练习.*顺序.*即时反馈.*全部题目.*不限时/)
   fireEvent.click(list.getByRole('option', {name:/课前测验/}))
   expect(screen.queryByRole('listbox')).toBeNull()
   expect(presets.textContent).toContain('课前测验')
@@ -233,6 +233,71 @@ it('同一材料的不同修订各自编号，题号不连续时只跳到本次�
     expect(screen.getByText('原文 b')).toBeTruthy()
     expect(screen.getByText('本次选中 1 小题')).toBeTruthy()
   } finally { session.dispose() }
+})
+
+it('43 道交错题型按发卷位置显示，侧栏、弹窗与报告跳转使用同一题号', async () => {
+  const judges = new Set([2,13,14,19,20,25,26,27,30,33])
+  const issued: Item[] = Array.from({length:43}, (_,position) => ({
+    ...draft, itemId:'i'+position, position,
+    question:{...draft.question, id:'q'+(43-position), stem:'题干 '+(position+1),
+      type:judges.has(position+1) ? 'TRUE_FALSE' : 'SINGLE_CHOICE'},
+  }))
+  const snapshot: Snapshot = {
+    ...mixedSnapshot(), feedback:'AFTER_FINISH',
+    configuration:{mode:'test', order:'RANDOM', count:43, timeLimitSeconds:null},
+    items:issued.slice().reverse(),
+    offlineGrading:issued.map(({itemId}) => ({itemId,correctValue:false,correctAnswer:['B']})),
+  }
+  const state = initialState(snapshot,true)
+  saveTrial(state,true)
+  const session = new PracticeSession(state,getRules(snapshot))
+  const checkNumbers = (scope: HTMLElement) => {
+    const buttons = within(scope).getAllByRole('button',{name:/^第 \d+ 题/})
+    expect(buttons.map(b => b.textContent)).toEqual(issued.map(q => String(q.position+1)))
+    return buttons
+  }
+  try {
+    render(<Quiz session={session} prefs={getPreferences()} settings={vi.fn()} onExit={vi.fn()} onRecords={vi.fn()} practice={vi.fn()}/>)
+    expect(screen.getByText('题干 1')).toBeTruthy()
+    fireEvent.click(checkNumbers(screen.getByRole('complementary'))[1])
+    expect(screen.getByText('题干 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio',{name:/错误/}))
+    fireEvent.click(screen.getByRole('button',{name:'标记'}))
+    fireEvent.click(screen.getByRole('button',{name:'答题卡'}))
+    const card = checkNumbers(screen.getByRole('dialog'))
+    expect(card[1].getAttribute('aria-current')).toBe('step')
+    expect(card[1].getAttribute('aria-label')).toBe('第 2 题，已答，已标记')
+    fireEvent.click(card[42])
+    expect(screen.getByText('题干 43')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:'上一题'}))
+    expect(screen.getByText('题干 42')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:'交卷'}))
+    fireEvent.click(screen.getByRole('button',{name:'确认交卷'}))
+    await screen.findByText('练习报告')
+    const report = checkNumbers(screen.getByRole('main'))
+    expect(report[1].getAttribute('aria-label')).toBe('第 2 题，答对，已标记')
+    fireEvent.click(report[1])
+    expect(screen.getByText('题干 2')).toBeTruthy()
+    expect(session.getState().items[1].question.id).toBe('q42')
+  } finally {session.dispose()}
+})
+
+it('答对后手动标记当前题会取消自动下一题', () => {
+  vi.useFakeTimers()
+  const snapshot = mixedSnapshot()
+  snapshot.offlineGrading = [{itemId:'1',correctAnswer:['B']},{itemId:'2'}]
+  const state = initialState(snapshot,true)
+  saveTrial(state,true)
+  const session = new PracticeSession(state,getRules(snapshot))
+  try {
+    render(<Quiz session={session} prefs={{...getPreferences(),autoNextWhenCorrect:true}} settings={vi.fn()} onExit={vi.fn()} onRecords={vi.fn()} practice={vi.fn()}/>)
+    fireEvent.click(screen.getByText('两种'))
+    expect(session.getState().items[0].outcome).toBe('CORRECT')
+    fireEvent.click(screen.getByRole('button',{name:'标记'}))
+    act(() => { vi.advanceTimersByTime(900) })
+    expect(session.getState().currentIndex).toBe(0)
+    expect(session.getState().items[0].marked).toBe(true)
+  } finally {session.dispose(); vi.useRealTimers()}
 })
 
 it('同场客观错题与自评需复习的简答题用各自的重练范围', () => {

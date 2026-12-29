@@ -3,6 +3,8 @@ const { withPageLifecycle } = require('../../utils/page-lifecycle.js')
 const { SubjectListViewModel } = require('../../viewmodels/subject-list-viewmodel.js')
 const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
 const { getInitialHomeHeaderData } = require('../../utils/home-header.js')
+const { refreshFeedbackSummary } = require('../../repositories/remote-data-repository.js')
+const { nextHomeChange } = require('../../utils/home-content.js')
 
 Page(withPageLifecycle({
   data: Object.assign(SubjectListViewModel.getInitialData(), getInitialHomeHeaderData()),
@@ -31,7 +33,32 @@ Page(withPageLifecycle({
     this.setData(getInitialHomeHeaderData(windowInfo, menuButton))
   },
 
+  updateSky(home) {
+    if (this._homeHidden || !home.skyColor || this.skyColor === home.skyColor) return
+    this.skyColor = home.skyColor
+    const night = home.dayPart === 'evening' || home.dayPart === 'dawn'
+    if (wx.setNavigationBarColor) wx.setNavigationBarColor({
+      frontColor: night ? '#ffffff' : '#000000', backgroundColor: home.skyColor
+    })
+    if (wx.setBackgroundColor) wx.setBackgroundColor({ backgroundColorTop: home.skyColor })
+    if (wx.setBackgroundTextStyle) wx.setBackgroundTextStyle({ textStyle: night ? 'light' : 'dark' })
+  },
+
+  scheduleHomeChange() {
+    clearTimeout(this.homeChangeTimer)
+    const now = Date.now()
+    this.homeChangeTimer = setTimeout(() => {
+      if (this._homeHidden || this._pageUnloaded) return
+      const { home, exam } = this.viewModel.projectRemote()
+      this.applyViewModelResult({ data: { home, exam } })
+      this.scheduleHomeChange()
+    }, nextHomeChange(now) - now)
+    if (this.homeChangeTimer && this.homeChangeTimer.unref) this.homeChangeTimer.unref()
+  },
+
   onShow() {
+    this._homeHidden = false
+    this.scheduleHomeChange()
     this.isNavigating = false
     this.syncTabBar()
 
@@ -63,6 +90,8 @@ Page(withPageLifecycle({
 
   handleContinuePractice() { this.handleContinueTap() },
 
+  handleCommunityTap() { navigation.navigateTo('/page/community-group/index') },
+
   onShareAppMessage() {
     return this.viewModel.getShareMessage()
   },
@@ -76,14 +105,27 @@ Page(withPageLifecycle({
       return
     }
 
-    return Promise.all([this.refresh({ force: true }), require('../../repositories/remote-data-repository.js').refreshFeedbackSummary(this.viewModel.storage)])
+    return Promise.all([this.refresh({ force: true }), refreshFeedbackSummary(this.viewModel.storage)])
   },
 
   refresh(options) {
     this.applyViewModelResult({ data: this.viewModel.projectRemote() })
     const group = typeof this.selectComponent === 'function' && this.selectComponent('#home-community')
-    return Promise.all([this.applyViewModelResult(this.viewModel.refreshRemote(options)), this.loadRecentChoices(options), group && group.refresh(false)])
+    const auth = this.viewModel.repository.getAuth(this.viewModel.storage)
+    const settings = { ...options }
+    if (!auth.loggedIn) this.announcementCheckedUser = ''
+    if (auth.loggedIn && auth.userId !== this.announcementCheckedUser) {
+      const check = this.announcementCheck = { token: auth.token, ready: false }
+      settings.onAnnouncementsReady = () => {
+        if (this.announcementCheck !== check) return
+        check.ready = true
+        this.openUnreadAnnouncement()
+      }
+    }
+    return Promise.all([this.applyViewModelResult(this.viewModel.refreshRemote(settings)), this.loadRecentChoices(options), group && group.refresh(false)])
   },
+
+  onForegroundReady() { this.openUnreadAnnouncement() },
 
   async loadRecentChoices(options) {
     const revision = this.recentRevision = (this.recentRevision || 0) + 1
@@ -186,10 +228,10 @@ Page(withPageLifecycle({
   // ---------- 搜索 ----------
 
   handleOpenSearch() {
-    if (this.data.searchVisible) {
+    if (this.data.searchVisible || this.data.announcementSheetVisible) {
       return
     }
-
+    this.announcementCheck = null
     this.updateSearchAnchor(() => this.applyViewModelResult(this.viewModel.openSearch()))
   },
 
@@ -204,9 +246,12 @@ Page(withPageLifecycle({
     }).exec()
   },
 
-  handleSearchInput(e) {
-    this.setData({ searchInputValue: e.detail.value })
-    this.runSearch(e.detail.value, 300)
+  handleSearchInput(e) { this.changeSearchKeyword(e.detail.value) },
+  handleSearchClear() { this.changeSearchKeyword('') },
+
+  changeSearchKeyword(value) {
+    this.setData({ searchInputValue: value, searchResults: [], searchHasMore: false, searchSearched: false, searchResultCount: 0 })
+    this.runSearch(value, value ? 300 : 0)
   },
 
   handleSearchConfirm(e) {
@@ -264,14 +309,19 @@ Page(withPageLifecycle({
   },
 
   onHide() {
+    clearTimeout(this.homeChangeTimer)
+    this._homeHidden = true
+    this.skyColor = ''
+    this.announcementCheck = null
     this.handleSearchClose()
-    this.announcementRevision = (this.announcementRevision || 0) + 1
-    this.setData({ selectedAnnouncement: null, announcementLoading: false })
+    this.setData({ selectedAnnouncement: null })
     this.recentRevision = (this.recentRevision || 0) + 1
     this.setData({ newPracticeLoading: false })
   },
 
   onUnload() {
+    clearTimeout(this.homeChangeTimer)
+    this.announcementCheck = null
     this.recentRevision = (this.recentRevision || 0) + 1
     if (this.searchTimer) clearTimeout(this.searchTimer)
     this.searchRevision = (this.searchRevision || 0) + 1
@@ -295,62 +345,36 @@ Page(withPageLifecycle({
     this.applyViewModelResult(this.viewModel.openSearchResult(questionId))
   },
 
-  // ---------- 公告（小喇叭） ----------
+  // ---------- 公告 ----------
+
+  openUnreadAnnouncement() {
+    const check = this.announcementCheck
+    if (!check || !check.ready || !this._viewReady || this._homeHidden || this._pageUnloaded) return
+    this.announcementCheck = null
+    const auth = this.viewModel.repository.getAuth(this.viewModel.storage)
+    if (!auth.loggedIn || auth.token !== check.token || this.announcementCheckedUser === auth.userId) return
+    this.announcementCheckedUser = auth.userId
+    if (this.data.searchVisible || this.data.announcementSheetVisible) return
+    this.announcementOwner = auth.token
+    this.applyViewModelResult(this.viewModel.openAnnouncement())
+  },
+
+  handleAnnouncementContentReady(e) {
+    const item = this.data.selectedAnnouncement
+    if (!item || this._homeHidden || this._pageUnloaded || !this.data.announcementSheetVisible) return
+    if (item.readKey !== e.currentTarget.dataset.key || this.announcementOwner !== this.viewModel.repository.getAuth(this.viewModel.storage).token) return
+    this.applyViewModelResult(this.viewModel.markAnnouncementRead(item))
+  },
 
   handleAnnouncementTap() {
-    this.announcementRevision = (this.announcementRevision || 0) + 1
-    this.announcementOwner = this.viewModel.repository.getAuth(this.viewModel.storage).token
-    this.setData({ announcementSheetVisible: true, announcementLoading: false, announcementError: '', announcementPage: 0, announcementScrollTop: 0, announcementTabScroll: this.data.announcementTabScroll === 0 ? 0.01 : 0, selectedAnnouncement: (this.data.announcements || [])[0] || null })
-    this.updateAnnouncementBadges()
-    this.markSelectedAnnouncementRead()
-    return this.loadAnnouncementPage(1)
-  },
-  markSelectedAnnouncementRead() {
-    if (this.data.selectedAnnouncement && this.viewModel.markAnnouncementRead) this.applyViewModelResult(this.viewModel.markAnnouncementRead(this.data.selectedAnnouncement))
-  },
-  updateAnnouncementBadges() {
-    const items = this.data.announcements || []
-    const latest = items.reduce((best, item) => !best || item.updatedAt > best.updatedAt ? item : best, null)
-    this.setData({ latestAnnouncementId: latest && latest.id || '' })
-  },
-  loadAnnouncementPage(page, force) {
-    if (this.data.announcementLoading) return
-    const revision = this.announcementRevision
-    const token = this.viewModel.repository.getAuth(this.viewModel.storage).token
-    const current = () => revision === this.announcementRevision && this.data.announcementSheetVisible && !this._pageUnloaded && token === this.viewModel.repository.getAuth(this.viewModel.storage).token
-    this.announcementRetryPage = page
-    this.setData({ announcementLoading: true, announcementError: '' })
-    return this.viewModel.loadAnnouncements(page, force).then(result => {
-      if (!current()) return
-      const items = result.data.announcements
-      const selected = this.data.selectedAnnouncement
-      this.applyViewModelResult(result)
-      this.setData({ selectedAnnouncement: items.find(item => selected && item.id === selected.id) || items[0] || null })
-      this.updateAnnouncementBadges()
-      this.markSelectedAnnouncementRead()
-    }).catch(error => { if (current()) this.setData({ announcementError: error.message || '公告读取失败' }) })
-      .finally(() => { if (current()) this.setData({ announcementLoading: false }) })
-  },
-  handleAnnouncementDetail(e) {
-    const selected = (this.data.announcements || []).concat(this.data.pinnedAnnouncement || []).find(item => item.id === e.currentTarget.dataset.id)
-    if (!selected) return
-    if (!this.data.announcementSheetVisible) this.handleAnnouncementTap()
-    this.setData({ selectedAnnouncement: selected, announcementScrollTop: this.data.announcementScrollTop === 0 ? 0.01 : 0 })
-    this.markSelectedAnnouncementRead()
-  },
-  handleAnnouncementRetry() { return this.loadAnnouncementPage(this.announcementRetryPage || 1, true) },
-  handleAnnouncementMore() {
-    if (!this.data.announcementHasMore || this.data.announcementError) return
-    return this.loadAnnouncementPage((this.data.announcementPage || 1) + 1)
+    this.announcementCheck = null
+    this.announcementCheckedUser = this.viewModel.repository.getAuth(this.viewModel.storage).userId
+    this.applyViewModelResult(this.viewModel.openAnnouncementList())
   },
 
   handleRetryLoad() { return this.refresh({ force: true }) },
 
-  handleAnnouncementClose() {
-    this.announcementRevision = (this.announcementRevision || 0) + 1
-    this.setData({ selectedAnnouncement: null, announcementSheetVisible: false, announcementLoading: false })
-    this.applyViewModelResult(this.viewModel.closeAnnouncement())
-  },
+  handleAnnouncementClose() { this.applyViewModelResult(this.viewModel.closeAnnouncement()) },
 
   applyViewModelResult(result) {
     if (result && typeof result.then === 'function') {
@@ -361,7 +385,10 @@ Page(withPageLifecycle({
     }
 
     if (result.data) {
-      if (this.data.announcementSheetVisible && this.announcementOwner !== this.viewModel.repository.getAuth(this.viewModel.storage).token) this.handleAnnouncementClose()
+      if (result.data.home) this.updateSky(result.data.home)
+      if (this.data.announcementSheetVisible && this.announcementOwner !== this.viewModel.repository.getAuth(this.viewModel.storage).token) {
+        this.setData(this.viewModel.closeAnnouncement().data)
+      }
       this.setData(result.data)
     }
 

@@ -1,11 +1,14 @@
 <view class="pra-tools">
-        <view class="pra-tool" bindtap="openFeedback" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+        <view class="pra-tool" bindtap="openFeedback" aria-role="button" aria-label="题目纠错" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
           <view class="pra-tool-icon icon-feedback"></view>
           <text class="pra-tool-text">纠错</text>
         </view>
         <view
           class="pra-tool {{isCurrentQuestionFavorite ? 'on' : ''}}"
           bindtap="toggleFavorite"
+          aria-role="button"
+          aria-label="{{favoriteSaving ? '正在保存收藏状态' : (isCurrentQuestionFavorite ? '取消收藏' : '收藏本题')}}"
+          aria-disabled="{{favoriteSaving}}"
           hover-class="chip-flat-hover"
           hover-start-time="0"
           hover-stay-time="80"
@@ -17,6 +20,8 @@
         <view
           class="pra-tool"
           bindtap="openOverview"
+          aria-role="button"
+          aria-label="打开答题卡"
           hover-class="chip-flat-hover"
           hover-start-time="0"
           hover-stay-time="80"
@@ -28,6 +33,8 @@
         <view
           class="pra-tool {{isCurrentQuestionMarked ? 'marked' : ''}}"
           bindtap="toggleMark"
+          aria-role="button"
+          aria-label="{{isCurrentQuestionMarked ? '取消标记' : '标记本题'}}"
           hover-class="chip-flat-hover"
           hover-start-time="0"
           hover-stay-time="80"

@@ -54,6 +54,9 @@ class LearningPostgresTest : PostgresFixture() {
             "writerToken" to session["writer"]["writerToken"].asText(),"items" to changes),s.token)
         val path="/me/favorites"
         for (q in first.questions+second.questions+extra.questions+removed.questions) call("PUT","$path/$q",token=s.token)
+        val preview=call("POST","/practice/scope-preview",mapOf("selectionKind" to "FAVORITE","questionBankId" to first.bank,
+            "questionBankIds" to listOf(first.bank,extra.bank),"count" to 2),s.token)
+        assertEquals(extra.questions.toSet(),preview["selectedQuestionIds"].map { UUID.fromString(it.asText()) }.toSet(),"顺序练习先出未练过的收藏")
         call("PUT","$path/${first.questions.first()}",token=other.token)
         val version=call("GET","/admin/question-banks/${removed.bank}")["version"].asLong()
         call("DELETE","/admin/question-banks/${removed.bank}?expectedVersion=$version")
@@ -74,8 +77,15 @@ class LearningPostgresTest : PostgresFixture() {
         assertEquals(1,overview["wrongBookCount"].asInt())
         assertEquals(1,overview["practiceCount"].asInt())
         assertEquals(1,call("GET",path,token=other.token)["total"].asInt())
-        val key=UUID.randomUUID()
+        val subjectPath="/me/subjects/${first.subject}/favorites"
+        call("DELETE",subjectPath,token=null,status=401)
+        val subjectKey=UUID.randomUUID()
         call("PUT","$path/${first.questions.first()}",token=s.token)
+        assertEquals(1,call("DELETE",subjectPath,token=s.token,key=subjectKey)["removedCount"].asInt())
+        call("PUT","$path/${first.questions.first()}",token=s.token)
+        call("DELETE",subjectPath,token=s.token,key=subjectKey)
+        assertEquals(1,call("GET",path,token=s.token)["total"].asInt())
+        val key=UUID.randomUUID()
         assertEquals(1,call("DELETE",path,token=s.token,key=key)["removedCount"].asInt())
         call("PUT","$path/${first.questions.first()}",token=s.token)
         call("DELETE",path,token=s.token,key=key)
@@ -109,6 +119,25 @@ class LearningPostgresTest : PostgresFixture() {
         mistake(learner)
         call("DELETE",path,token=learner.token,key=key)
         assertEquals(1,call("GET",path,token=learner.token)["items"].single()["wrongCount"].asInt())
+    }
+
+    @Test fun `subject clear only removes objective mistakes and legacy global clear keeps saved assessments`() {
+        val f = fixture()
+        val learner = student()
+        val session = createPractice(learner, f)
+        val path = "/practice/sessions/${id(session)}"
+        val result = finish("$path/finish", mapOf("expectedVersion" to 1, "durationSeconds" to 0,
+            "writerToken" to session["writer"]["writerToken"].asText(), "items" to answers(session)), learner.token)
+        val essay = result["items"].single { it["question"]["type"].asText() == "SHORT_ANSWER" }
+        call("PUT", "$path/items/${essay["itemId"].asText()}/self-assessment",
+            mapOf("expectedVersion" to result["version"].asLong(), "assessment" to "WRONG"), learner.token)
+        fun pending() = call("GET", "/me/wrong-questions?chip=subjective", token = learner.token)["total"].asInt()
+        assertEquals(1, pending())
+        call("DELETE", "/me/subjects/${f.subject}/wrong-questions", token = learner.token)
+        assertEquals(1, pending())
+        call("DELETE", "/me/wrong-questions", token = learner.token)
+        assertEquals(0, pending())
+        assertEquals(1, call("GET", "$path/result", token = learner.token)["shortAnswer"]["wrong"].asInt())
     }
 
     @Test fun `miniapp retries a subject with a deleted bank and clears both collections across pages`() {
@@ -216,7 +245,33 @@ class LearningPostgresTest : PostgresFixture() {
         submit(false);assertEquals(1,wrongCount())
         assertEquals(1,call("GET","/me/wrong-questions?chip=repeat",token=s.token)["total"].asInt())
         assertEquals(1,call("POST","/practice/scope-preview",mapOf("questionBankId" to f.bank,"selectionKind" to "WRONG","collectionChip" to "repeat"),s.token)["availableCount"].asInt())
-        submit(false,true);assertEquals(0,wrongCount())
+        submit(false,true);assertEquals(1,wrongCount())
+        val corrected=call("GET","/me/wrong-questions",token=s.token)["items"].single()
+        assertEquals("CORRECT",corrected["lastOutcome"].asText())
+        assertEquals(2,corrected["wrongCount"].asInt())
+        assertEquals(1,call("GET","/me/question-collections/summary?kind=WRONG",token=s.token)["facets"].single()["lastCorrectCount"].asInt())
+        assertEquals(1,call("GET","/me/learning-overview",token=s.token)["wrongBookCount"].asInt())
+        val retryAll=retryScope-"questionIds"
+        assertEquals(1,call("POST","/practice/scope-preview",retryAll,s.token)["availableCount"].asInt())
+        assertEquals(1,call("POST","/practice/scope-preview",retryScope,s.token)["availableCount"].asInt())
+        val again=call("POST","/practice/sessions",mapOf("scope" to retryAll,"expectedContentVersion" to bank["contentVersion"].asLong(),"feedback" to "IMMEDIATE","deviceId" to UUID.randomUUID()),s.token)
+        assertEquals(f.questions.first().toString(),again["items"].single()["question"]["id"].asText())
+        val path="/me/subjects/${f.subject}/wrong-questions"
+        call("DELETE",path,token=null,status=401)
+        val key=UUID.randomUUID()
+        call("DELETE",path,token=s.token,key=key)
+        assertEquals(0,wrongCount())
+        assertEquals(0,call("POST","/practice/scope-preview",retryAll,s.token)["availableCount"].asInt())
+        submit(true)
+        call("DELETE",path,token=s.token,key=key)
+        assertEquals(1,call("GET","/me/wrong-questions",token=s.token)["items"].single()["wrongCount"].asInt())
+        call("PUT","/admin/questions/${f.questions.first()}",question(f.bank,"SHORT_ANSWER")+mapOf("expectedVersion" to 1))
+        assertEquals(0,wrongCount())
+        val afterEdit=call("GET","/me/learning-overview",token=s.token)
+        assertEquals(0,afterEdit["wrongBookCount"].asInt())
+        assertEquals(1,afterEdit["wrongCount"].asInt(),"题型变更不改变原有成绩")
+        assertEquals(0,call("POST","/practice/scope-preview",retryAll,s.token)["availableCount"].asInt())
+        call("POST","/practice/scope-preview",retryScope,s.token,422)
     }
 
     @Test fun `activity deduplicates foreground sessions and expires each device independently`() {
@@ -246,21 +301,23 @@ class LearningPostgresTest : PostgresFixture() {
         val college=id(call("POST","/admin/colleges",mapOf("name" to "学院${UUID.randomUUID()}","code" to UUID.randomUUID().toString())))
         val major=id(call("POST","/admin/majors",mapOf("collegeId" to college,"name" to "专业","code" to "M1")))
         val f=fixture(listOf(mapOf("majorId" to major)))
-        fun recommendedSubjectCount(): Int {
+        fun recommendedSubjectCount(query: String=""): Int {
             var page=1;var total: Int;var count=0
             do {
-                val result=call("GET","/me/recommendations?page=$page&pageSize=100",token=s.token)
+                val result=call("GET","/me/recommendations?page=$page&pageSize=100$query",token=s.token)
                 count+=result["items"].count { it["subject"]["id"].asText()==f.subject.toString() }
                 total=result["total"].asInt();page++
             } while((page-1)*100<total)
             return count
         }
-        assertEquals(1,recommendedSubjectCount())
+        assertEquals(0,recommendedSubjectCount())
+        assertEquals(1,recommendedSubjectCount("&majorId=$major"))
         call("GET","/question-banks/${f.bank}",token=s.token)
         call("PUT","/me/profile",mapOf("expectedVersion" to empty["version"].asLong(),"nickname" to "自主注册用户"),s.token)
         assertEquals("自主注册用户",jdbc.queryForObject("SELECT nickname FROM user_account WHERE id=?",String::class.java,s.id))
         assertFalse(call("GET","/me",token=s.token).has("collegeId"))
-        assertEquals(1,recommendedSubjectCount())
+        assertEquals(0,recommendedSubjectCount())
+        assertEquals(1,recommendedSubjectCount("&majorId=$major"))
         call("PUT","/me/favorites/${f.questions.first()}",token=s.token)
         val session=createPractice(s,f);val sessionId=id(session)
         session["items"].forEach { assertTrue(it["question"]["explanation"].isNull);assertTrue(it["question"]["correctAnswer"].isNull);assertTrue(it["question"]["referenceAnswer"].isNull) }
@@ -382,6 +439,17 @@ class LearningPostgresTest : PostgresFixture() {
         assertEquals(6,reduced["activeQuestionCount"].asInt());assertEquals(6,reduced["progress"]["answeredCount"].asInt())
         assertEquals(7,call("GET","/me/learning-overview",token=s.token)["answeredCount"].asInt())
         assertEquals(7,call("GET","/me/question-collections/summary?kind=FAVORITE",token=s.token)["total"].asInt())
+        val scope=mapOf("questionBankId" to f.bank,"selectionKind" to "WRONG","count" to 1)
+        val retry=call("POST","/practice/sessions",mapOf("scope" to scope,"expectedContentVersion" to reduced["contentVersion"].asLong(),
+            "feedback" to "AFTER_FINISH","deviceId" to UUID.randomUUID()),s.token)
+        val retried=retry["items"].single()["question"]["id"].asText()
+        finish("/practice/sessions/${id(retry)}/finish",mapOf("expectedVersion" to 1,"durationSeconds" to 0,
+            "writerToken" to retry["writer"]["writerToken"].asText(),"items" to answers(retry)),s.token)
+        val next=call("POST","/practice/scope-preview",scope,s.token)
+        assertEquals(5,next["availableCount"].asInt(),"答对后仍可重练")
+        assertNotEquals(retried,next["selectedQuestionIds"].single().asText(),"有限题量时优先练习尚未改对的题目")
+        val all=call("POST","/practice/scope-preview",scope+("count" to 5),s.token)
+        assertEquals(retried,all["selectedQuestionIds"].last().asText())
     }
 
 }

@@ -124,7 +124,12 @@ function createSyncQueue(options) {
   }
   function removeConfirmed(id) {
     if (sending[id] || !idle(get(id))) return false
-    cancel(id); storage.remove(key(id)); storage.set(indexKey, ids().filter(value => value !== id)); return true
+    // 缓存已满时不能先创建空索引。此处只需从已有索引移除已确认的记录。
+    cancel(id)
+    storage.remove(key(id))
+    const index = storage.get(indexKey) || []
+    if (index.includes(id)) storage.set(indexKey, index.filter(value => value !== id))
+    return true
   }
   const flushAll = () => Promise.all(ids().map(id => flush(id, false)))
   function seed(id, sequence) {

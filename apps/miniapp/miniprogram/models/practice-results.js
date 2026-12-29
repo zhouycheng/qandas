@@ -161,10 +161,7 @@ function finish(session) {
       wrongCount: wrongQuestionIds.length,
       hasWrongQuestions: wrongQuestionIds.length > 0,
       resultItems,
-      // 结果页答题卡直接复用 overviewItems：不重新算一遍，
-      // 但必须在这里按最终 answers 重刷一次——交卷前它只反映"打开弹层那一刻"的快照，
-      // 交卷后若沿用旧值，结果页会整片灰格（answered 全 false）。
-      // currentIndex 传 -1：已交卷没有"当前题"，不该有格子高亮。
+      // 交卷时刷新会话的答题卡状态，页面只下发横向题号条。
       overviewItems: session.getOverviewItems(answers, -1),
       // 交卷后复盘区从"全部"开始，不清空上一轮的搜索词
       resultFilter: RESULT_FILTERS.ALL,
@@ -199,7 +196,7 @@ function buildResultEmptyText(filter, keyword) {
     }
 
     if (filter === RESULT_FILTERS.WRONG) {
-      return '没有答错的题目，全部正确'
+      return '本轮没有答错的题目'
     }
 
     if (filter === RESULT_FILTERS.UNANSWERED) {

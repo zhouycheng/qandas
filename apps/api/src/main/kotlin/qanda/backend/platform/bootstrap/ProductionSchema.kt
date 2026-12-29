@@ -58,6 +58,13 @@ object ProductionSchema {
                 migrate("007-default-preset-all", "SELECT question_count,is_default FROM user_practice_preset LIMIT 0") {
                     sql.execute(org.springframework.core.io.ClassPathResource("db/default-preset-all.sql").getContentAsString(Charsets.UTF_8))
                 }
+                // Databases that completed 004 still have the permissive version of the function.
+                migrate("008-subject-category-match", "SELECT subject_matches_category(NULL,NULL,NULL,NULL)") {
+                    sql.execute(org.springframework.core.io.ClassPathResource("db/subject-category.sql").getContentAsString(Charsets.UTF_8))
+                }
+                migrate("009-subject-workbench", "SELECT s.deleted_at,b.display_order FROM subject s,question_bank b LIMIT 0") {
+                    sql.execute(org.springframework.core.io.ClassPathResource("db/subject-workbench.sql").getContentAsString(Charsets.UTF_8))
+                }
                 connection.commit()
                 connection.autoCommit=true
                 System.getenv("BACKEND_PREVIOUS_REVISION")?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }?.let { previous ->

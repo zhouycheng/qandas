@@ -1,61 +1,63 @@
 @import "../../styles/controls.wxss";
 @import "../../styles/config-icon.wxss";
-/* 章节行：设计稿里题库列表就是一条条灰色圆角条，点一条配这一条的答题参数。
-   行高定死（96rpx）而不是靠内边距撑：题库页是长列表，行高一致才好扫读。 */
 
 .chapter-row {
-  min-height: 96rpx;
-  margin-bottom: 16rpx;
-  padding: 0 24rpx;
   display: flex;
   align-items: center;
-  border-radius: var(--radius-card);
-  background: var(--page-bg);
-  transition: background-color 120ms ease;
+  border-bottom: 1rpx solid #edf0f6;
 }
-
-/* ⚠️ 组件样式是隔离的：官方明确「除继承样式外，app.wxss 中的样式、组件所在页面的样式
-   对自定义组件无效」。所以 hover 类必须写在组件自己的 wxss 里 —— 只靠 app.wxss 那份，
-   真机上点这一行是全无反馈的（编译不报错）。按压只改底色，不做 transform：
-   组件用在 scroll-view 里，位移会被当成内容尺寸变化，滚动位置会跳。 */
-.chapter-hover {
-  background-color: var(--line);
-  transition-duration: 100ms;
-}
-
-.chapter-body {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
+.chapter-open {
   flex: 1;
   min-width: 0;
+  min-height: 64px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  box-sizing: border-box;
+  transition: opacity var(--motion-press) ease;
 }
-
+.chapter-hover { opacity: .68; }
+.volume {
+  flex: none;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: var(--radius-tag);
+  background: #f2f5fa;
+}
+.chapter-body { flex: 1; min-width: 0; }
 .chapter-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  display: block;
   font-size: var(--font-body);
   line-height: var(--leading-body);
   color: var(--text-main);
+  overflow-wrap: anywhere;
 }
-
 .chapter-meta {
-  display: block;
-  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
   font-size: var(--font-caption);
   line-height: var(--leading-caption);
-  font-weight: 400;
   color: var(--text-sub);
 }
-
-.chapter-arrow {
+.chapter-meta.complete { gap: 5px; color: var(--success); }
+.chapter-meta.complete::before {
+  content: '';
   flex: none;
-  margin-left: 8rpx;
-  font-size: var(--font-body);
-  line-height: 1;
-  color: var(--text-sub);
+  width: 8px;
+  height: 4px;
+  margin-top: -3px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+.chapter-progress { width: 40px; height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.progress-fill { height: 100%; border-radius: 2px; background: var(--brand); }
+@media (max-width: 355px) {
+  .volume { width: 24px; height: 24px; padding: 3px; }
+  .chapter-open { gap: 6px; }
 }

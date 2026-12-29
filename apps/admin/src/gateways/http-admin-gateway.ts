@@ -1,7 +1,7 @@
 import type { PackageRequest, PackageResult } from '../types/bank-package'
 import type { TestAccount, TestAccountInput, TestAccountCredentials, TestAccountQuery } from '../types/operations'
 import type { AdminContentGateway } from './admin-content-gateway'
-import type { BankPublicationStatus, Chapter, College, CollegeQuery, CreateCollegeInput, CreateMajorInput, CreateQuestionBankInput, CreateQuestionInput, CreateSubjectInput, DashboardSummary, DirectorySummary, Major, MajorQuery, Page, PageQuery, PublicationCheck, Question, QuestionBank, QuestionBankQuery, QuestionQuery, Subject, SubjectQuery, UpdateCollegeInput, UpdateMajorInput, UpdateQuestionBankInput, UpdateQuestionInput, UpdateSubjectInput } from '../types/admin'
+import type { BankOrder, BankPublicationStatus, Chapter, College, CollegeQuery, CreateCollegeInput, CreateMajorInput, CreateQuestionBankInput, CreateQuestionInput, CreateSubjectInput, DashboardSummary, DirectorySummary, Major, MajorQuery, Page, PageQuery, PublicationCheck, Question, QuestionBank, QuestionBankQuery, QuestionQuery, Subject, SubjectQuery, UpdateCollegeInput, UpdateMajorInput, UpdateQuestionBankInput, UpdateQuestionInput, UpdateSubjectInput } from '../types/admin'
 import type { ActivityQuery, ActivitySummary, AdminAccount, AdminAccountInput, AdminLogin, Announcement, AnnouncementInput, LogQuery, ManagedUser, OperationLog, RankingRow, SecuritySettings, StudentFeedback, UpdateManagedUserInput, UserQuery, UserStatus } from '../types/operations'
 import { getAdminSession, logout } from '../lib/auth'
 import { questionFromWire, questionToWire } from './question-wire'
@@ -119,6 +119,15 @@ export class HttpAdminContentGateway implements AdminContentGateway {
   async updateMajor(id: string, input: UpdateMajorInput) { return { ...input, ...await this.write('PUT', '/admin/majors/' + segment(id), input), createdAt: '', updatedAt: '' } }
   async createSubject(input: CreateSubjectInput) { return { ...input, ...await this.write('POST', '/admin/subjects', input), createdAt: '', updatedAt: '' } }
   async updateSubject(id: string, input: UpdateSubjectInput) { return { ...input, ...await this.write('PUT', '/admin/subjects/' + segment(id), input), createdAt: '', updatedAt: '' } }
+  getBankOrder(subjectId: string) {
+    return this.request<BankOrder>('GET', `/admin/subjects/${segment(subjectId)}/bank-order`)
+  }
+  async reorderBanks(subjectId: string, ids: string[], expectedSnapshot: string) {
+    await this.write<{ id: string; count: number }>('PUT', `/admin/subjects/${segment(subjectId)}/bank-order`, { ids, expectedSnapshot })
+  }
+  async deleteSubject(id: string, expectedVersion: number, expectedSnapshot: string) {
+    await this.write('DELETE', `/admin/subjects/${segment(id)}`, undefined, { expectedVersion, expectedSnapshot })
+  }
   listQuestionBanks(query?: QuestionBankQuery) { return this.page<QuestionBank>('/admin/question-banks', query) }
   getQuestionBank(id: string) { return this.request<QuestionBank>('GET', '/admin/question-banks/' + segment(id)) }
   async createQuestionBank(input: CreateQuestionBankInput) { const result = await this.write('POST', '/admin/question-banks', input); return this.getQuestionBank(result.id) }

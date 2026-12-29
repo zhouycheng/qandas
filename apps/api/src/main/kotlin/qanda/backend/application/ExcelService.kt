@@ -44,6 +44,7 @@ class ExcelService(private val jdbc: JdbcTemplate,private val json: ObjectMapper
         val issues=mutableListOf<ExcelIssue>();val summaries=mutableListOf<Map<String,Any?>>()
         val docs=try { documents(input,kind) } catch(e: Exception) { val w=e as? WorkbookProblem;return ExcelPreview(false,0,emptyList(),listOf(problem(input.firstOrNull()?.name ?: "","${w?.sheet ?: "文件"}",w?.row ?: 1,w?.column ?: "",e))) }
         var count=0;val emails=mutableSetOf<String>();val codes=mutableSetOf<String>()
+        val pendingChapters = mutableMapOf<UUID, Int>()
         docs.forEach { (file,doc) ->
             val initialCount=count
             val fileId=doc.path("fileId").asText();val rows=doc.path(if(kind=="users") "users" else "questions")
@@ -75,6 +76,9 @@ class ExcelService(private val jdbc: JdbcTemplate,private val json: ObjectMapper
                     doc.path("chapters").forEach { name(it.path("name").asText()) }
                     val available=t.bankId?.let { content.chapters(actor,it).map { c -> c.id }.toSet() } ?: emptySet()
                     require(t.chapterMap.keys.all { it in chapters } && t.chapterMap.values.all { it in available }) { "章节映射不属于目标题库" }
+                    val additions = chapters.size - t.chapterMap.size
+                    val batchSize = t.bankId?.let { pendingChapters.merge(it, additions, Int::plus) } ?: additions
+                    requireChapterCapacity(available.size, batchSize)
                     doc.path("assets").forEach { a -> val path=a.path("path").asText();val raw=input.singleOrNull { it.name==path } ?: error("缺少附件：$path");ImageNormalizer.normalize(raw.bytes,ImageLimits(media(path))) }
                     rows.forEachIndexed { i,q -> try {
                         require(!q.has("chapterId") || q.path("chapterId").asText() in chapters) { "章节引用不存在" }
@@ -114,7 +118,7 @@ class ExcelService(private val jdbc: JdbcTemplate,private val json: ObjectMapper
     }
     private fun resolveSubject(doc: JsonNode,t: ExcelTarget,create: Boolean): UUID? {
         if(t.subjectId!=null) return catalog.subject(t.subjectId,false).id
-        val n=name(doc.path("subject").asText());val found=jdbc.queryForList("SELECT id FROM subject WHERE name=?",UUID::class.java,n).singleOrNull()
+        val n=name(doc.path("subject").asText());val found=jdbc.queryForList("SELECT id FROM subject WHERE name=? AND deleted_at IS NULL",UUID::class.java,n).singleOrNull()
         return found ?: if(create && t.createSubject) catalog.subject(null,SubjectInput(n)).id else null
     }
     private fun question(doc: JsonNode,q: JsonNode,bank: UUID,chapters: Map<String,UUID>,assets: Map<String,UUID>,real: Boolean): QuestionInput {
@@ -163,9 +167,9 @@ class ExcelService(private val jdbc: JdbcTemplate,private val json: ObjectMapper
                 } else {
                     val subject=if(t.bankId==null) resolveSubject(doc,t,true) else null
                     val bank=t.bankId ?: content.saveBank(actor,null,BankInput(subject ?: invalid("/subjectId"),doc.path("bank").path("name").asText(),doc.path("bank").path("description").asText(),doc.path("bank").path("textbook").asText())).id
-                    val chapters=mutableMapOf<String,UUID>();chapters.putAll(t.chapterMap)
-                    var order=(content.chapters(actor,bank).maxOfOrNull { it.sortOrder } ?: -1)+1
-                    doc.path("chapters").forEach { c -> val key=c.path("id").asText();if(key !in chapters) chapters[key]=content.saveChapter(actor,bank,null,ChapterInput(c.path("name").asText(),order++)).id }
+                    val additions = doc.path("chapters").filter { it.path("id").asText() !in t.chapterMap }
+                        .associate { it.path("id").asText() to it.path("name").asText() }
+                    val chapters = t.chapterMap + content.appendChapters(actor, bank, additions)
                     val assets=mutableMapOf<String,UUID>()
                     doc.path("assets").forEach { a -> val key=a.path("id").asText();if(key !in assets) { val raw=input.single { it.name==a.path("path").asText() };assets[key]=files.upload(actor,bank,media(raw.name),raw.bytes).id } }
                     val qs=doc.path("questions").map { question(doc,it,bank,chapters,assets,true) }

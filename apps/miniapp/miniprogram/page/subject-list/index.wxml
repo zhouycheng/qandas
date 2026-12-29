@@ -1,125 +1,147 @@
-<!-- 首页（原型 552:1410）
-     结构：蓝色头部（品牌 + 搜索 + 公告入口）→ 白色圆角内容区（倒计时卡 + 四宫格）
-     头部与内容区之间靠负 margin 咬合，内容区圆角把蓝底"切"出一道弧，不需要额外装饰图。 -->
-<view class="page home-page stagger">
-  <view class="hero" style="padding-top: {{homeStatusBarHeight}}px;">
-    <view class="hero-navigation" style="height: {{homeNavigationBarHeight}}px;">
-      <view class="hero-brand">题小搭</view>
+<view class="page home-page home-{{home.dayPart}}">
+  <view class="hero" style="padding-top: {{homeStatusBarHeight}}px; --sky: {{home.skyColor}}; background: var(--sky);">
+    <view class="hero-navigation" style="height: {{homeNavigationBarHeight}}px; padding-right: {{homeNavigationRight}}px;">
+      <image class="hero-logo" src="/assets/brand/app-icon.jpg" mode="aspectFit" aria-hidden="true" />
+      <text class="hero-brand">题小搭</text>
+      <text class="exam-date">{{home.dateText}}</text>
     </view>
 
-    <view class="hero-search">
-      <view class="search-box">
-        <root-portal enable="{{searchVisible}}">
-          <view class="portal-theme search-box-surface {{searchVisible ? 'search-box-active' : ''}}" style="{{searchVisible ? searchAnchorStyle : ''}}" bindtap="handleOpenSearch" hover-class="search-item-hover">
-            <input class="search-input" value="{{searchInputValue}}" placeholder="搜索科目、题库、章节、题目" placeholder-class="search-placeholder" confirm-type="search" focus="{{searchVisible}}" bindfocus="handleOpenSearch" bindinput="handleSearchInput" bindconfirm="handleSearchConfirm" />
-            <view class="search-icon" aria-hidden="true"></view>
+    <!-- 搜索前后复用同一个原生输入框。外层保留测量位置，浮层不推移其他入口。 -->
+    <view class="search-box">
+      <root-portal enable="{{searchVisible}}">
+        <view class="portal-theme search-field search-box-surface {{searchVisible ? 'search-box-active is-focused' : ''}}" style="{{searchVisible ? searchAnchorStyle : ''}}"
+          bindtap="handleOpenSearch" hover-class="search-item-hover" hover-start-time="0" hover-stay-time="80">
+          <view class="search-icon" aria-hidden="true"></view>
+          <input class="search-input" value="{{searchInputValue}}" aria-label="搜索科目、题库、章节、题目"
+            placeholder="搜索科目、题库、章节、题目" placeholder-class="search-placeholder" confirm-type="search"
+            focus="{{searchVisible}}" bindfocus="handleOpenSearch" bindinput="handleSearchInput" bindconfirm="handleSearchConfirm" />
+          <view wx:if="{{searchInputValue}}" class="search-clear" catchtap="handleSearchClear" aria-label="清空关键词" aria-role="button"
+            hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+            <image class="clear-icon" src="/assets/icons/arco-close.svg" aria-hidden="true" />
           </view>
-        </root-portal>
-      </view>
+          <view wx:if="{{!searchVisible}}" class="hero-notice-btn" catchtap="handleAnnouncementTap" aria-role="button"
+            aria-label="{{hasUnreadAnnouncements ? '查看公告，' + unreadAnnouncementCount + ' 条未读' : '查看全部公告'}}"
+            hover-class="hero-notice-hover" hover-stop-propagation="{{true}}" hover-start-time="0" hover-stay-time="80">
+            <image class="hero-notice-icon {{hasUnreadAnnouncements && !announcementSheetVisible ? 'hero-notice-icon-active' : ''}}"
+              src="/assets/icons/announcement.svg" mode="aspectFit" aria-hidden="true" />
+            <view wx:if="{{hasUnreadAnnouncements}}" class="hero-notice-dot" aria-hidden="true"></view>
+          </view>
+        </view>
+      </root-portal>
+    </view>
 
-      <!-- 有可见公告时，喇叭循环轻抬招呼，标签保持固定。 -->
-      <view
-        class="hero-notice-btn"
-        aria-role="button"
-        aria-label="{{hasAnnouncements ? '查看公告' : '暂无公告'}}"
-        bindtap="handleAnnouncementTap"
-        hover-class="hero-notice-hover"
-        hover-start-time="0"
-        hover-stay-time="80"
-      >
-        <image class="hero-notice-icon {{hasUnreadAnnouncements && !announcementSheetVisible ? 'hero-notice-icon-active' : ''}}" src="/assets/home/announcement-megaphone.png" mode="aspectFit"></image>
-        <text class="hero-notice-label">公告</text>
+    <view class="exam-scene">
+      <image class="exam-cover" src="{{home.coverImage}}" mode="aspectFill" aria-hidden="true" />
+      <view class="owl-eyes" aria-hidden="true">
+        <view class="owl-eye owl-left"></view>
+        <view class="owl-eye owl-right"></view>
+      </view>
+      <view class="exam-veil" aria-hidden="true"></view>
+      <view class="exam-body">
+        <view class="exam-head">
+          <text class="exam-greeting">{{home.greeting}}</text>
+          <view class="day-icon day-{{home.dayPart}}" aria-hidden="true"></view>
+        </view>
+        <text class="exam-quote">{{home.quote}}</text>
+        <view class="exam-card" bindtap="handleExamTap" aria-role="button"
+          aria-label="{{exam.configured ? exam.title + '，' + (exam.isPast || exam.isExamDay ? exam.statusText : '还有' + exam.dayText + '天') : '设置考试倒计时'}}"
+          hover-class="exam-card-hover" hover-start-time="0" hover-stay-time="80">
+          <view class="exam-main" wx:if="{{exam.configured}}">
+            <view class="exam-name-line">
+              <text class="exam-name">{{exam.examName}}</text>
+              <view class="chevron" aria-hidden="true"></view>
+            </view>
+            <text class="exam-status" wx:if="{{exam.isPast}}">已结束 · {{exam.examDate}}</text>
+            <text class="exam-status exam-status-today" wx:elif="{{exam.isExamDay}}">今天考试</text>
+            <view class="exam-countdown" wx:else>
+              <text>还有</text><text class="exam-days">{{exam.dayText}}</text><text>天</text>
+            </view>
+          </view>
+          <view class="exam-main-empty" wx:else>
+            <view class="calendar-icon" aria-hidden="true"></view>
+            <text>设置考试倒计时</text><view class="chevron" aria-hidden="true"></view>
+          </view>
+        </view>
+      </view>
+      <view class="home-invite">
+        <community-group id="home-community" hide-unavailable="{{true}}" bubble="{{true}}" bind:invite="handleCommunityTap" />
       </view>
     </view>
   </view>
 
   <view class="sheet">
-    <!-- 考试倒计时：未设置时整张卡变成「去设置」引导，不显示 0 天 -->
-    <view
-      class="exam-card"
-      bindtap="handleExamTap"
-      hover-class="exam-card-hover"
-      hover-start-time="0"
-      hover-stay-time="80"
-    >
-      <!-- 底图 + 左侧压暗层：插画只在右侧，压暗层保证左边文字始终读得清。
-           底图早/中/晚三张，由 home.coverImage 按时段给（utils/home-content.js），
-           三张用同一个裁剪窗口，换图时书本与时钟不会在卡片里跳位置。 -->
-      <image class="exam-cover" src="{{home.coverImage}}" mode="aspectFill"></image>
-      <view class="exam-veil"></view>
-
-      <view class="exam-body">
-        <view class="exam-head">
-          <text class="exam-greeting">{{home.greeting}}</text>
-          <text class="exam-date">{{home.dateText}}</text>
+    <view class="entry-grid">
+      <view wx:for="{{entries}}" wx:key="key" class="entry entry-{{item.key}}" data-key="{{item.key}}" bindtap="handleEntryTap"
+        aria-role="button" aria-label="{{item.label + '，' + (item.badge || item.description)}}"
+        hover-class="entry-hover" hover-start-time="0" hover-stay-time="80">
+        <view class="entry-copy">
+          <text class="entry-label">{{item.label}}</text>
+          <text class="entry-badge" wx:if="{{item.badge}}">{{item.badge}}</text>
+          <text class="entry-description" wx:else>{{item.description}}</text>
         </view>
+        <view class="entry-icon entry-icon-{{item.key}}" aria-hidden="true"></view>
+      </view>
+    </view>
 
-        <view class="exam-main" wx:if="{{exam.configured}}">
-          <text class="exam-name">{{exam.examName}}</text>
-          <text class="exam-status" wx:if="{{exam.isPast}}">已结束 · {{exam.examDate}}</text>
-          <text class="exam-status exam-status-today" wx:elif="{{exam.isExamDay}}">今天考试</text>
-          <view class="exam-countdown" wx:else>
-            <text class="exam-label">还有</text><text class="exam-days">{{exam.dayText}}</text><text class="exam-label">天</text>
+    <view wx:if="{{lastPractice.resumed}}" class="home-continue">
+      <view class="resume-heading">
+        <image class="resume-book" src="/assets/icons/bank-volume.svg" mode="aspectFit" aria-hidden="true" />
+        <text class="resume-title">{{lastPractice.description ? lastPractice.description + ' · ' : ''}}{{lastPractice.title}}</text>
+      </view>
+      <view class="resume-status">
+        <view class="resume-meta">
+          <text>{{lastPractice.modeText}}</text>
+          <view class="resume-time" wx:if="{{lastPractice.elapsedText}}">
+            <view class="resume-clock" aria-hidden="true"></view>
+            <text>{{lastPractice.elapsedText}}</text>
           </view>
         </view>
-
-        <view class="exam-main exam-main-empty" wx:else>
-          <text class="exam-text">设置考试倒计时</text>
-        </view>
-
-        <view class="exam-foot">
-          <!-- 每日一句在这里，不再单独占一个弹层 -->
-          <text class="exam-quote">{{home.quote}}</text>
+        <text class="resume-count" wx:if="{{lastPractice.currentNumber}}">第 <text class="resume-number">{{lastPractice.currentNumber}}</text> / {{lastPractice.questionCount}} 题</text>
+        <text class="resume-count" wx:elif="{{lastPractice.questionCount}}">共 {{lastPractice.questionCount}} 题</text>
+        <view class="resume-track" wx:if="{{lastPractice.currentNumber}}" aria-hidden="true">
+          <view class="resume-fill" style="width: {{lastPractice.positionPercent}}%;"></view>
         </view>
       </view>
-    </view>
-
-    <view wx:if="{{pinnedAnnouncement}}" class="home-pinned" data-id="{{pinnedAnnouncement.id}}" bindtap="handleAnnouncementDetail" aria-role="button" aria-label="查看置顶公告：{{pinnedAnnouncement.title}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
-      <text class="notice-pin">置顶</text>
-      <text class="home-pinned-title">{{pinnedAnnouncement.title}}</text>
-      <image class="home-pinned-arrow" src="/assets/icons/arrow-right.svg" mode="aspectFit" aria-hidden="true" />
-    </view>
-    <view class="entry-grid">
-      <view
-        wx:for="{{entries}}"
-        wx:key="key"
-        class="entry"
-        data-key="{{item.key}}"
-        bindtap="handleEntryTap"
-        hover-class="entry-hover"
-        hover-start-time="0"
-        hover-stay-time="80"
-      >
-        <view class="entry-icon entry-icon-{{item.key}}">
-          <view class="entry-badge" wx:if="{{item.badge}}">{{item.badge}}</view>
-        </view>
-        <text class="entry-label">{{item.label}}</text>
-      </view>
-    </view>
-
-    <view class="load-note" wx:if="{{overviewLoading}}">正在读取学习摘要…</view>
-    <view class="load-note" wx:if="{{overviewError}}" bindtap="handleRetryLoad" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{overviewError}} · 点击重试</view>
-    <view wx:if="{{lastPractice.resumed}}" class="home-continue">
-      <text class="continue-title">未完成练习</text>
-      <view class="recent-picker"><text class="recent-picker-name">{{lastPractice.title}} · {{lastPractice.metaText}}</text></view>
-      <button class="q-button q-button--primary new-practice-button" bindtap="handleContinuePractice" aria-label="继续答题，{{lastPractice.title}}" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">继续答题</button>
+      <button class="q-button q-button--primary resume-action" bindtap="handleContinuePractice"
+        aria-label="继续答题，{{lastPractice.description}} {{lastPractice.title}}，{{lastPractice.metaText}}"
+        hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">
+        <view class="resume-play" aria-hidden="true"></view>继续答题
+      </button>
     </view>
     <view wx:else class="home-create">
-      <text wx:if="{{!recentLoading || recentLoaded}}" class="continue-title">创建新答题</text>
-      <view wx:if="{{recentLoading && !recentLoaded}}" class="loading-skeleton" aria-label="正在加载最近练习"><view class="skeleton-line skeleton-short"></view><view class="skeleton-block"></view></view>
-      <view wx:elif="{{recentError && !recentSubjects.length}}" class="recent-error" bindtap="handleRecentRetry" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{recentError}} · 点击重试</view>
-      <block wx:elif="{{recentSubjects.length}}">
-        <picker mode="multiSelector" range="{{recentColumns}}" value="{{recentPickerValue}}" bindcolumnchange="handleRecentColumnChange" bindchange="handleRecentSelect" bindcancel="handleRecentCancel">
-        <view class="recent-picker" aria-role="button" aria-label="选择最近练过的科目和题库" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
-          <text class="recent-picker-name">{{recentSelectedName}}</text><text class="recent-picker-arrow">⌄</text>
-        </view>
+      <view wx:if="{{(recentLoading && !recentLoaded) || overviewLoading}}" class="loading-skeleton" aria-label="正在加载最近练习">
+        <view class="skeleton-line"></view><view class="skeleton-block"></view>
+      </view>
+      <block wx:else>
+        <picker wx:if="{{recentSubjects.length}}" class="practice-info" mode="multiSelector" range="{{recentColumns}}" value="{{recentPickerValue}}"
+          disabled="{{newPracticeLoading || recentLoading}}" bindcolumnchange="handleRecentColumnChange" bindchange="handleRecentSelect" bindcancel="handleRecentCancel">
+          <view class="recent-picker" aria-role="button" aria-label="切换最近练过的科目和题库，已选{{recentSelectedName}}"
+            hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+            <view class="recent-picker-line">
+              <text class="practice-title">{{recentSelectedName}}</text>
+              <view class="chevron chevron-down" aria-hidden="true"></view>
+            </view>
+            <text wx:if="{{!recentError}}" class="practice-detail">{{home.presetDetail}}</text>
+          </view>
         </picker>
+        <view class="practice-info" wx:elif="{{recentError}}">
+          <text class="practice-title">最近练习读取失败</text>
+        </view>
+        <view class="practice-info" wx:else>
+          <text class="practice-title">{{recentHasHistory ? '换个题库继续练习' : '按科目练习'}}</text>
+          <text class="practice-detail">{{recentHasHistory ? '最近练过的题库暂不可用' : '选择章节，或练习整门课'}}</text>
+        </view>
+        <button wx:if="{{recentError}}" class="q-button q-button--compact practice-action" bindtap="handleRecentRetry"
+          hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">重新加载</button>
+        <button wx:else class="q-button q-button--compact practice-action {{recentLoading || newPracticeLoading ? 'q-button--disabled' : ''}}"
+          bindtap="handleNewPractice" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80"
+          disabled="{{recentLoading || newPracticeLoading}}" loading="{{newPracticeLoading}}">
+          {{newPracticeLoading ? '准备中' : recentSubjects.length ? '开始练习' : '去选题库'}}<view wx:if="{{!newPracticeLoading}}" class="chevron" aria-hidden="true"></view>
+        </button>
       </block>
-      <text wx:else class="continue-subtitle">{{recentHasHistory ? '最近题库暂不可用，去题库选择题目' : '还没有练习记录，去题库选择题目'}}</text>
-      <button hidden="{{recentLoading && !recentLoaded}}" class="{{recentLoading || recentError || newPracticeLoading ? 'q-button--disabled' : ''}} q-button q-button--primary new-practice-button {{recentLoading || recentError || newPracticeLoading ? 'new-practice-disabled' : ''}}" bindtap="handleNewPractice" aria-role="button" aria-disabled="{{recentLoading || recentError || newPracticeLoading}}" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80" disabled="{{recentLoading || recentError || newPracticeLoading}}" loading="{{newPracticeLoading}}">{{newPracticeLoading ? '正在开始…' : '新答题'}}</button>
     </view>
-    <community-group id="home-community" hide-unavailable="{{true}}" />
-
+    <view class="load-note" wx:if="{{overviewError}}" bindtap="handleRetryLoad" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{overviewError}} · 点击重试</view>
+    <view class="recent-error" wx:if="{{recentError && !lastPractice.resumed}}">{{recentError}}</view>
   </view>
 
   <!-- 搜索结果按页读取，遮罩覆盖导航栏。 -->
@@ -130,11 +152,11 @@
     <view class="search-panel-body" style="top: {{searchResultsTop}}px; max-height: calc(100% - {{searchResultsTop + 16}}px);">
       <view class="search-panel-head">
         <view class="search-kinds">
-          <view wx:for="{{searchKinds}}" wx:key="value" class="search-kind {{item.selected ? 'search-kind-active' : ''}}" data-kind="{{item.value}}" bindtap="handleSearchKindChange" aria-role="checkbox" aria-label="{{item.label}}" aria-checked="{{item.selected}}" hover-class="search-item-hover">{{item.label}}</view>
+          <view wx:for="{{searchKinds}}" wx:key="value" class="search-kind {{item.selected ? 'search-kind-active' : ''}}" data-kind="{{item.value}}" bindtap="handleSearchKindChange" aria-role="checkbox" aria-label="{{item.label}}" aria-checked="{{item.selected}}" hover-class="search-item-hover" hover-start-time="0" hover-stay-time="80"><text class="search-kind-text">{{item.label}}</text></view>
         </view>
-        <view class="search-panel-close" bindtap="handleSearchClose" aria-role="button" aria-label="关闭搜索" hover-class="search-item-hover"><view class="search-close-icon" aria-hidden="true"></view></view>
+        <view class="search-panel-close" bindtap="handleSearchClose" aria-role="button" aria-label="关闭搜索" hover-class="search-item-hover" hover-start-time="0" hover-stay-time="80"><view class="search-close-icon" aria-hidden="true"></view></view>
       </view>
-      <scroll-view class="search-list" scroll-y enhanced bounces show-scrollbar="{{false}}">
+      <scroll-view wx:if="{{searchLoading || searchSearched}}" class="search-list" scroll-y enhanced bounces show-scrollbar="{{false}}">
         <view
           wx:for="{{searchResults}}"
           wx:key="questionId"
@@ -161,32 +183,20 @@
   </view>
   </root-portal>
 
-  <!-- 公告与底栏共用完整遮罩，正文在居中面板内滚动。 -->
-  <bottom-sheet visible="{{announcementSheetVisible}}" title="公告" placement="center" scroll-top="{{announcementScrollTop}}" bind:close="handleAnnouncementClose">
-    <view slot="header-extra" class="notice-tabs portal-theme">
-      <scroll-view scroll-x enhanced show-scrollbar="{{false}}" scroll-left="{{announcementTabScroll}}" lower-threshold="80" bindscrolltolower="handleAnnouncementMore" class="notice-tabs-scroll">
-        <view class="notice-tabs-track">
-          <view wx:for="{{announcements}}" wx:key="id" class="notice-tab {{selectedAnnouncement.id === item.id ? 'notice-tab-selected' : ''}}" data-id="{{item.id}}" bindtap="handleAnnouncementDetail" aria-role="button" aria-label="{{item.pinned ? '置顶，' : item.id === latestAnnouncementId ? '最新，' : ''}}{{item.title}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
-            <image wx:if="{{item.pinned || item.id === latestAnnouncementId}}" class="notice-tab-badge" src="/assets/home/announcement-{{item.pinned ? 'top' : 'new'}}.png" mode="aspectFit" aria-hidden="true" />
-            <text class="notice-tab-title">{{item.title}}</text>
-          </view>
-          <button wx:if="{{announcementError}}" class="notice-more q-button q-button--text" bindtap="handleAnnouncementRetry">重试</button>
-          <button wx:elif="{{announcementHasMore || announcementLoading}}" class="notice-more q-button q-button--text" disabled="{{announcementLoading}}" bindtap="handleAnnouncementMore">{{announcementLoading ? '读取中…' : '更多公告'}}</button>
-        </view>
-      </scroll-view>
-    </view>
-    <view class="notice-sheet portal-theme">
-      <block wx:if="{{selectedAnnouncement}}">
-        <text class="notice-date">{{selectedAnnouncement.dateText}}</text>
-        <rich-content class="notice-body" text="{{selectedAnnouncement.body || selectedAnnouncement.summary || ''}}" format="MARKDOWN" />
-        <community-group wx:if="{{announcementSheetVisible && selectedAnnouncement.showCommunityGroup}}" inline="{{true}}" />
-      </block>
-      <text class="notice-empty" wx:elif="{{announcementLoading}}">正在读取公告…</text>
-      <text class="notice-empty" wx:elif="{{!announcementError}}">暂无公告</text>
-      <text wx:if="{{announcementError}}" class="notice-empty" bindtap="handleAnnouncementRetry">{{announcementError}} · 点击重试</text>
+  <!-- 首页只展示一篇未读正文，多篇阅读进入公告页。 -->
+  <bottom-sheet visible="{{announcementSheetVisible}}" title="新公告" placement="center" bind:close="handleAnnouncementClose">
+    <view class="notice-sheet portal-theme" wx:if="{{selectedAnnouncement}}">
+      <text class="notice-title">{{selectedAnnouncement.title}}</text>
+      <text class="notice-date">{{selectedAnnouncement.dateText}}</text>
+      <rich-content class="notice-body" text="{{selectedAnnouncement.body || selectedAnnouncement.summary || ''}}" format="MARKDOWN"
+        data-key="{{selectedAnnouncement.readKey}}" bind:contentready="handleAnnouncementContentReady" />
+      <community-group wx:if="{{selectedAnnouncement.showCommunityGroup}}" inline="{{true}}" />
+      <view class="notice-actions">
+        <button class="q-button" bindtap="handleAnnouncementTap" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">全部公告<text wx:if="{{unreadAnnouncementCount}}" class="notice-count">{{unreadAnnouncementCount > 99 ? '99+' : unreadAnnouncementCount}}</text></button>
+        <button class="q-button q-button--primary" bindtap="handleAnnouncementClose" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">知道了</button>
+      </view>
     </view>
   </bottom-sheet>
-
 </view>
 
 <include src="../../templates/refresh-status.wxml" />

@@ -1,6 +1,7 @@
 const remoteData = require('./remote-data-repository.js')
 const authRepository = require('./auth-repository.js')
 const preferenceRepository = require('./preference-repository.js')
+const trialPractice = require('./trial-practice.js')
 const { getFavoriteIds, hasFavorite } = require('../utils/favorites.js')
 const { getPendingIds, getMasteredIds, summarizeWrongBook } = require('../utils/wrong-book.js')
 
@@ -43,22 +44,43 @@ module.exports.refreshRemote = remoteData.refresh
 module.exports.isRemoteEnabled = remoteData.isEnabled
 module.exports.getRemoteStatistics = remoteData.getStatistics
 module.exports.getRemoteRecent = function (storage) {
-  return !authRepository.getAuth(storage).loggedIn ? require('./trial-practice.js').recent(storage) : remoteData.getRecent(storage)
+  return !authRepository.getAuth(storage).loggedIn ? trialPractice.recent(storage) : remoteData.getRecent(storage)
 }
 module.exports.getResumableSession = function (storage) {
   const auth = authRepository.getAuth(storage)
-  const snapshot = !auth.loggedIn ? require('./trial-practice.js').resumable(storage) : storage.get(`qandaOnline:${auth.userId}:${storage.get(`qandaOnlineLast:${auth.userId}`) || ''}`)
-  if (snapshot && snapshot.status === 'IN_PROGRESS' && !snapshot.viewCompleted && !snapshot.released && !snapshot.releaseCommand) return Object.assign({}, snapshot.localState || {}, { sessionId: snapshot.id, config: Object.assign({}, snapshot.route, { title: snapshot.title || (snapshot.route || {}).title || '' }) })
+  const snapshot = !auth.loggedIn ? trialPractice.resumable(storage) : storage.get(`qandaOnline:${auth.userId}:${storage.get(`qandaOnlineLast:${auth.userId}`) || ''}`)
+  if (snapshot && snapshot.status === 'IN_PROGRESS' && !snapshot.viewCompleted && !snapshot.released && !snapshot.releaseCommand) {
+    const state = snapshot.localState || {}
+    const route = snapshot.route || {}
+    // 首页只需要续答指针与摘要，答案和整卷数据留在快照里。
+    return {
+      sessionId: snapshot.id,
+      config: { bankId: route.bankId || snapshot.questionBankId, title: snapshot.title || route.title || '', mode: route.mode || (snapshot.configuration || {}).mode },
+      questionCount: (snapshot.items || state.questionIds || []).length,
+      currentIndex: Number.isInteger(state.currentIndex) ? state.currentIndex : snapshot.currentIndex,
+      durationSeconds: Number.isFinite(state.elapsedTime) ? state.elapsedTime : snapshot.durationSeconds
+    }
+  }
   if (!auth.loggedIn) return null
   const overview = remoteData.getOverview(storage)
   const recentItems = overview && Object.prototype.hasOwnProperty.call(overview, 'recentSession')
     ? overview.recentSession ? [overview.recentSession] : []
     : remoteData.getRecent(storage)
-  const recent = recentItems.find(item => {
-    const local = storage.get(`qandaOnline:${auth.userId}:${item.id}`)
-    return item.status === 'IN_PROGRESS' && (!local || local.status === 'IN_PROGRESS' && !local.viewCompleted)
-  })
-  return recent ? { sessionId: recent.id, config: { bankId: recent.questionBankId, title: recent.title } } : null
+  for (const recent of recentItems) {
+    if (recent.status !== 'IN_PROGRESS') continue
+    const local = storage.get(`qandaOnline:${auth.userId}:${recent.id}`)
+    if (local && (local.status !== 'IN_PROGRESS' || local.viewCompleted)) continue
+    // 正常离开答题页会释放设备。只有版本仍吻合时，才可沿用本机停留位置。
+    const sameVersion = local && Number.isInteger(recent.version) && local.version === recent.version
+    return {
+      sessionId: recent.id,
+      config: { bankId: recent.questionBankId, title: recent.title, mode: recent.mode },
+      questionCount: recent.questionCount,
+      currentIndex: sameVersion && local.localState ? local.localState.currentIndex : undefined,
+      durationSeconds: recent.durationSeconds
+    }
+  }
+  return null
 }
 module.exports.getRemoteHistory = remoteData.getHistory
 module.exports.getRemoteAnnouncements = remoteData.getAnnouncements
