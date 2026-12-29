@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setAuth } from '../api'
 import { applyProgress, evaluate, getRules, initialState, progress } from './model'
 import type { Snapshot, Writer } from './model'
 import { PracticeSession } from './session'
 import { createSnapshot, preview, Sync } from './remote'
 import { remainingTrials, saveTrial, trialRecords } from './trial'
-import type { Item, Question } from './types'
+import type { Item, PracticeOptions, Question } from './types'
 
 function fixture(): Snapshot {
   const types: Question['type'][] = ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'TRUE_FALSE', 'SHORT_ANSWER', 'FILL_BLANK']
@@ -89,7 +90,7 @@ describe('答题与揭晓', () => {
   })
   it('仅主观题时没有客观得分，纯空格不计入作答', async () => {
     const snap = fixture()
-    snap.items = [snap.items[3]]
+    snap.items = [{...snap.items[3], position: 0}]
     const s = start(snap)
     s.answer({text: '  '})
     await s.finish()
@@ -122,6 +123,34 @@ describe('答题与揭晓', () => {
     expect(evaluate(next, rules).summary.objective.wrong).toBe(1)
     snap.offlineGrading![0].revisionId = 'different'
     expect(() => getRules(snap)).toThrow('不完整')
+  })
+  it('续答和历史按发卷位置还原，草稿按条目匹配，损坏的题序不能串题', () => {
+    const snap = fixture()
+    const s = start(snap)
+    s.go(1)
+    s.answer({optionKeys:['A']})
+    s.mark()
+    const saved = progress(s.getState())
+    snap.items.reverse()
+    snap.currentIndex = 3
+    const initial = initialState(snap,false)
+    const rules = getRules(snap)
+    const resumed = applyProgress(initial,saved,rules)
+    expect(resumed.items[resumed.currentIndex]).toMatchObject({
+      itemId:'item-1', marked:true, answer:{optionKeys:['A']}, confirmed:false,
+    })
+    expect(applyProgress(initial,{...saved,currentIndex:0},rules).currentIndex).toBe(0)
+    expect(applyProgress(initial,{...saved,currentIndex:99},rules).currentIndex).toBe(3)
+    const legacy = {...saved, items:[...saved.items].reverse(), currentIndex:3}
+    const restored = applyProgress(initial,legacy,rules)
+    expect(restored.currentIndex).toBe(1)
+    expect(restored.items[restored.currentIndex]).toEqual(resumed.items[1])
+    expect(applyProgress(initial,{...legacy,currentIndex:0},rules).currentIndex).toBe(4)
+    const report = initialState({...snap,status:'SUBMITTED',currentIndex:-1},false)
+    expect(report.currentIndex).toBe(0)
+    expect(report.items.map(i => i.itemId)).toEqual(s.getState().items.map(i => i.itemId))
+    snap.items[0].position = snap.items[1].position
+    expect(() => initialState(snap,false)).toThrow('题序')
   })
   it('计时练习在后台暂停，恢复并到时后自动交卷', async () => {
     vi.useFakeTimers()
@@ -165,6 +194,26 @@ describe('进度同步', () => {
   it('选全部时，超过 1000 题必须缩小范围，不能截掉部分题目', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ selectedCount: 1000, availableCount: 1001 }))
     await expect(createSnapshot({ questionBankId: 'bank', count: 'ALL' }, '')).rejects.toThrow('1000')
+  })
+  it.each(['WRONG', 'FAVORITE'] as const)('%s 限定题目随机预览后，登录发卷锁定本次预览顺序', async selectionKind => {
+    setAuth({ userId: 'learner', token: 'test' })
+    const requested: PracticeOptions = { questionBankId: 'bank', selectionKind, order: 'random', questionIds: ['q-1', 'q-2'] }
+    const bodies: unknown[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)))
+      if (url.endsWith('scope-preview')) return Response.json({
+        selectedCount: 2, availableCount: 2, selectedQuestionIds: ['q-2', 'q-1'],
+        contentVersion: 3, contentVersions: { bank: 3 },
+      })
+      return Response.json(fixture())
+    })
+    await preview(requested)
+    await createSnapshot(requested, 'learner')
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]).toMatchObject({ selectionKind, questionIds: ['q-1', 'q-2'], order: 'RANDOM', completeFirstGroup: false })
+    expect(bodies[1]).toMatchObject({
+      mode: 'practice', scope: { selectionKind, order: 'SEQUENTIAL', count: 2, questionIds: ['q-2', 'q-1'] },
+    })
   })
   it('请求未收到回执时使用原幂等键重发，并在收到回执后发送新的草稿', async () => {
     const sync = new Sync('session', writer)

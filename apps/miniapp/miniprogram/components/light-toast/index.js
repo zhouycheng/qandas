@@ -1,3 +1,5 @@
+const { motion } = require('../../utils/design-tokens.js')
+
 Component({
   data: { visible: false, leaving: false, message: '' },
   lifetimes: {
@@ -14,7 +16,7 @@ Component({
       this.setData({ visible: true, leaving: false, message })
       this.closeTimer = setTimeout(() => {
         this.setData({ leaving: true })
-        this.removeTimer = setTimeout(() => this.hide(), 160)
+        this.removeTimer = setTimeout(() => this.hide(), motion.exit)
       }, 1600)
     },
     hide() {

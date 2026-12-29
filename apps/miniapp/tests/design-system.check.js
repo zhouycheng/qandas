@@ -33,7 +33,12 @@ for (const [foreground, background] of [
   ['brand', 'card'], ['brand-dark', 'brand-soft'], ['text-main', 'card'], ['text-sub', 'page-bg'],
   ['success', 'success-soft'], ['warning', 'warning-soft'], ['danger', 'danger-soft'],
   ['practice-body', 'card'], ['practice-correct', 'practice-correct-soft'], ['card', 'practice-correct'],
-  ['practice-wrong', 'practice-wrong-soft'], ['card', 'practice-wrong']
+  ['practice-wrong', 'practice-wrong-soft'], ['card', 'practice-wrong'],
+  ['choice-letter', 'card'], ['choice-body', 'card'],
+  ...['selected', 'correct', 'wrong', 'missed'].flatMap(state => [
+    ['choice-' + state, 'choice-' + state + '-soft'], ['card', 'choice-' + state],
+    ['choice-body', 'choice-' + state + '-soft']
+  ])
 ]) {
   const [low, high] = [luminance(tokens.colors[foreground]), luminance(tokens.colors[background])].sort((a, b) => a - b)
   assert.ok((high + .05) / (low + .05) >= 4.5, foreground + ' on ' + background + ' contrast')

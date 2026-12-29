@@ -14,12 +14,17 @@ const rows = ['a1', 'a1', 'b1', 'a1', 'a1', 'a2', 'a3'].map((bank, i) => ({
 let definition, modal, fail, reloadFailure, resolvePage
 const writes = [], previews = [], notices = []
 api.request = async (method, path, input, options) => {
+  if (method === 'PUT' && path.startsWith('/me/favorites/')) {
+    const questionId = path.split('/').pop()
+    rows.push({ questionId, subjectId: questionId[0], questionBankId: questionId[0] + '1', available: true })
+    return { ok: true, data: {} }
+  }
   if (method === 'DELETE') {
     assert.equal(options.token, 'owner')
     assert.ok(options.idempotencyKey && options.shouldSend())
     writes.push(path)
     if (fail) return { ok: false, statusCode: 503, reason: '写入失败' }
-    if (path === '/me/favorites') rows.length = 0
+    if (path === '/me/subjects/a/favorites') rows.splice(0, rows.length, ...rows.filter(row => row.subjectId !== 'a'))
     else rows.splice(rows.findIndex(r => path.endsWith('/' + r.questionId)), 1)
     return { ok: true, data: {} }
   }
@@ -32,7 +37,7 @@ api.request = async (method, path, input, options) => {
     }
     return { ok: true, data: { availableCount: 2, selectedCount: 2 } }
   }
-  if (path === '/me/learning-overview') return { ok: true, data: { favoriteCount: 7, wrongBookCount: 2 } }
+  if (path === '/me/learning-overview') return { ok: true, data: { favoriteCount: rows.length, wrongBookCount: 2 } }
   if (reloadFailure) return { ok: false, statusCode: 503, reason: '读取失败' }
   if (path === '/me/question-collections/summary') {
     const facets = [...new Set(rows.map(r => r.questionBankId))].map(id => {
@@ -84,16 +89,16 @@ async function checkRetry() {
     previewRemotePracticeScope: async () => { throw Object.assign(new Error(), { statusCode: 404 }) },
     refreshRemote: async () => { available = false }
   } })
-  assert.equal(vm.load({ type: 'favorite' }).data.canPractice, true)
+  assert.equal(vm.load({ type: 'favorite' }).data.subject.availableCount, 1)
   const result = await vm.createPracticeCommand()
   assert.equal(result.command.type, 'toast')
-  assert.equal(result.data.canPractice, false)
+  assert.equal(result.data.subject.availableCount, 0)
 }
 
 async function main() {
   global.Page = value => { definition = value }
   require('../miniprogram/page/wrong-book/index.js')
-  global.wx = { showModal: options => { modal = options }, pageScrollTo() {}, showToast: options => notices.push(options.title) }
+  global.wx = { showModal: options => { modal = options }, pageScrollTo() {}, navigateBack() {}, showToast: options => notices.push(options.title) }
   remote.enable(true)
   login('owner')
   await checkRetry()
@@ -101,51 +106,48 @@ async function main() {
   vm.load({ type: 'favorite' })
   await remote.refreshOverview(storage)
   const first = (await vm.refreshRemote()).data
-  assert.equal(first.items.length, 5)
-  assert.equal(first.footerText, '选择科目练习')
-  assert.equal(vm.createPracticeCommand().command.type, 'pickSubject')
+  assert.equal(first.directory, true)
+  assert.deepEqual(first.subjects.map(s => s.count), [6, 1])
+  assert.equal(vm.prepareCollectionChange(), null)
+  assert.equal(vm.createPracticeCommand().command.type, 'toast')
   const practice = await vm.createPracticeCommand({ subjectId: 'a' })
   assert.equal(practice.command.type, 'navigate')
   assert.deepEqual(previews.map(p => p.questionBankIds), [['a1', 'a2', 'a3'], ['a1', 'a2']])
-  vm.togglePicking()
-  vm.toggleQuestion('0')
-  assert.match(vm.toggleQuestion('2').command.title, /同一科目/)
+  vm.load({ type: 'favorite', subjectId: 'a' })
+  const subject = (await vm.refreshRemote()).data.subject
+  assert.equal(subject.count, 6)
+  assert.equal(subject.progress, 2)
+  assert.equal(subject.footerText, '开始练习（5 题）')
   await vm.loadMore()
-  assert.equal(vm.toggleQuestion('5').data.pickedCount, 2)
-  assert.equal(vm.toggleQuestion('6'), null)
-  assert.equal(vm.prepareClearFavorites(), null)
-  await vm.createPracticeCommand()
-  assert.deepEqual(previews.at(-1).questionIds, ['0', '5'])
+  assert.equal(vm.createPracticeCommand({ id: '6' }).command.type, 'toast')
+  const single = await vm.createPracticeCommand({ id: '5' })
+  assert.match(single.command.url, /[?&]ids=5(?:&|$)/)
+  assert.deepEqual(previews.at(-1).questionIds, ['5'])
   assert.equal(remote.getFavorites(storage).ids.length, 7)
-  vm.togglePicking()
-  vm.setSubject('a', 'a3')
-  const unavailable = (await vm.refreshRemote()).data
-  assert.equal(unavailable.canPractice, false)
-  assert.equal(vm.createPracticeCommand().command.type, 'toast')
-  const page = { ...definition, viewModel: vm, data: unavailable, setData(data) { Object.assign(this.data, data) } }
+  const page = { ...definition, viewModel: vm, data: vm.buildViewData(), setData(data) { Object.assign(this.data, data) } }
   reloadFailure = true
   page.handleRemoveTap({ currentTarget: { dataset: { id: '6' } } })
   await modal.success({ confirm: true })
   assert.deepEqual(writes, ['/me/favorites/6'])
   assert.equal(page.data.items.length, 0, '取消成功后即使重读失败也不显示旧收藏')
   reloadFailure = false
-  vm.setSubject('a')
-  vm.setChip('practiced')
   page.data = (await vm.refreshRemote()).data
-  assert.deepEqual(page.data.chips.map(c => c.count), [5, 3, 2])
+  assert.equal(page.data.subject.count, 5)
+  assert.equal(page.data.subject.progress, 2)
   page.handleClearBook()
-  assert.match(modal.content, /所有科目.*收藏.*错题本/)
+  assert.match(modal.content, /「a」.*5 道收藏.*其他科目/)
   await modal.success({ confirm: false })
   page.handleClearBook()
   login('other')
   await modal.success({ confirm: true })
   assert.equal(writes.length, 1)
   login('owner')
+  page.data = (await vm.refreshRemote()).data
   fail = true
   page.handleClearBook()
   await modal.success({ confirm: true })
   assert.equal(notices.pop(), '写入失败')
-  assert.equal(page.data.items.length, 2)
+  assert.equal(page.data.items.length, 5)
   fail = false
   const stale = remote.refreshCollection(storage, { kind: 'FAVORITE', sort: 'old', page: 1 })
   await new Promise(resolve => setImmediate(resolve))
@@ -159,32 +161,31 @@ async function main() {
   resolvePage()
   await stale
   assert.equal(writes.length, 3)
-  assert.equal(page.data.activeChip, 'all')
-  assert.equal(page.data.subjectFilter, 'all')
+  assert.equal(writes.at(-1), '/me/subjects/a/favorites')
   assert.equal(page.data.totalCount, 0)
   assert.equal(page.data.items.length, 0)
   assert.equal(remote.getCollection(storage, { kind: 'FAVORITE', sort: 'old' }).data, null)
-  assert.deepEqual(remote.getFavorites(storage).ids, [])
-  assert.equal(remote.getOverview(storage).favoriteCount, 0)
+  assert.deepEqual(remote.getFavorites(storage).ids, ['2'], '保留其他科目的星标')
+  assert.equal(remote.getOverview(storage).favoriteCount, 1)
   assert.equal(remote.getOverview(storage).wrongBookCount, 2)
   reloadFailure = false
-  rows.push({ questionId: 'remote', practiced: false, questionBankId: 'a1', subjectId: 'a', available: true })
-  await vm.reload()
-  assert.deepEqual(remote.getFavorites(storage).ids, ['remote'])
-  vm.setChip('pending')
-  assert.equal((await vm.refreshRemote()).data.items.length, 1)
-  vm.setChip('all')
+  vm.load({ type: 'favorite' })
+  const other = (await vm.reload()).data
+  assert.equal(other.subject.id, 'b')
+  assert.deepEqual(remote.getFavorites(storage).ids, ['2'])
   rows.length = 0
   await vm.reload()
   assert.deepEqual(remote.getFavorites(storage).ids, [], '另一台设备清空后刷新本机星标')
-  assert.equal(vm.setChip('pending').data.items.length, 0)
   assert.equal((await vm.refreshRemote()).data.items.length, 0)
-  assert.deepEqual(remote.getFavorites(storage).ids, [], '切换到旧筛选不能恢复星标')
+  await remote.addQuestionFavorite(storage, 'a-new', 'a')
+  await remote.addQuestionFavorite(storage, 'b-new', 'b')
+  await remote.clearFavorites(storage, 'owner', 'a')
+  assert.deepEqual(remote.getFavorites(storage).ids, ['b-new'], '练习中收藏但未加载到列表的题目也能按科目清空')
   const online = new OnlinePractice(storage)
   online.identity = () => ({ userId: 'owner' })
   online.get = () => ({ status: 'SUBMITTED', version: 1, favoriteQuestionIds: ['0'] })
   online.required = async () => ({ version: 1, favoriteQuestionIds: [] })
   assert.deepEqual((await online.prepare({ sessionId: 'history' })).favoriteQuestionIds, [])
-  console.log('收藏本跨页选题、下架恢复、单题移除、清空防重、账号隔离和旧响应检查通过')
+  console.log('收藏本分科练习、下架恢复、单题移除、清空防重、账号隔离和旧响应检查通过')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

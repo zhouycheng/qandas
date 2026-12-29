@@ -1,11 +1,29 @@
-<view wx:if="{{compact && imageUrl}}" class="portal-theme group-compact" catchtap="open" aria-role="button" aria-label="扫码进交流群" hover-class="group-hover" hover-start-time="0" hover-stay-time="80">扫码进交流群 <text class="group-compact-arrow">›</text></view>
-<view class="portal-theme group-card" wx:elif="{{!compact && (!hideUnavailable || imageUrl)}}">
-  <view wx:if="{{!inline}}" class="group-entry" bindtap="open" aria-role="button" aria-label="查看题小搭用户交流群二维码" hover-class="group-hover" hover-start-time="0" hover-stay-time="80">
+<block wx:if="{{bubble}}">
+  <view wx:if="{{imageUrl}}" class="portal-theme group-bubble" bindtap="invite" aria-role="button" aria-label="加入题小搭用户交流群，点击查看入群二维码"
+    hover-class="group-hover" hover-start-time="0" hover-stay-time="80">
+    <view class="group-speech">
+      <text>加入用户交流群吧</text>
+      <view class="group-action">查看群码<view class="group-next" aria-hidden="true"></view></view>
+    </view>
+  </view>
+</block>
+<view wx:elif="{{compact && imageUrl}}" class="portal-theme group-compact" catchtap="open" aria-role="button" aria-label="扫码进交流群" hover-class="group-hover" hover-start-time="0" hover-stay-time="80">扫码进交流群 <text class="group-compact-arrow">›</text></view>
+<view class="portal-theme {{detail ? 'group-detail' : 'group-card'}}" wx:elif="{{!compact && (!hideUnavailable || imageUrl)}}">
+  <view wx:if="{{!inline && !detail}}" class="group-entry" bindtap="open" aria-role="button" aria-label="查看题小搭用户交流群二维码" hover-class="group-hover" hover-start-time="0" hover-stay-time="80">
     <view><text class="group-title">加入用户交流群</text><text class="group-description">交流学习心得，反馈问题与建议</text></view><image class="group-arrow" src="/assets/icons/arrow-right.svg" mode="aspectFit" aria-hidden="true" /></view>
   <block wx:else>
     <image wx:if="{{imageUrl}}" class="group-qr" src="{{imageUrl}}" mode="widthFix" show-menu-by-longpress="{{true}}" bindtap="open" binderror="imageError" aria-label="题小搭用户交流群二维码" />
-    <text wx:if="{{imageUrl}}" class="group-help">点击放大，长按二维码识别入群</text>
+    <block wx:if="{{detail && imageUrl}}">
+      <text class="group-instruction">长按识别二维码入群</text>
+      <text class="group-validity">点击图片可放大 · 有效至 {{expiresText}}</text>
+    </block>
+    <text wx:elif="{{imageUrl}}" class="group-help">点击放大，长按二维码识别入群</text>
   </block>
-  <text wx:if="{{loading && !hideUnavailable}}" class="group-help">正在读取群二维码…</text>
+  <view class="group-placeholder" wx:if="{{detail && !imageUrl}}" aria-live="polite">
+    <image class="group-chat" src="/assets/icons/group-chat.svg" mode="aspectFit" aria-hidden="true" />
+    <text class="group-help">{{loading ? '正在读取群二维码…' : message}}</text>
+    <button wx:if="{{retryable && !loading}}" class="q-button q-button--text" bindtap="retry" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">重新获取</button>
+  </view>
+  <text wx:elif="{{loading && !hideUnavailable && !detail}}" class="group-help">正在读取群二维码…</text>
   <view wx:elif="{{message && !hideUnavailable}}" class="group-help" bindtap="open" aria-role="button" hover-class="group-hover" hover-start-time="0" hover-stay-time="80">{{message}}{{retryable ? ' · 点击重试' : ''}}</view>
 </view>

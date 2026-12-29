@@ -44,7 +44,8 @@ async function main() {
   await remote.refresh(storage, 'home')
   assert.equal(remote.getOverview(storage).answeredCount, 2)
   const markup = fs.readFileSync(require.resolve('../miniprogram/page/subject-list/index.wxml'), 'utf8')
-  assert.match(markup, /<view class="sheet">\s*<!-- 考试倒计时/)
+  assert.match(markup, /<view class="sheet">\s*<view class="entry-grid">/, '插画下方直接展示学习入口')
+  assert.ok(markup.indexOf('class="exam-scene"') >= 0 && markup.indexOf('class="exam-scene"') < markup.indexOf('class="sheet"'))
   api.request = original
   console.log('首页加载与目录缓存检查通过')
 }

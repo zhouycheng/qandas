@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { WrongBookViewModel } = require('../miniprogram/viewmodels/wrong-book-viewmodel.js')
-const { StatsViewModel } = require('../miniprogram/viewmodels/stats-viewmodel.js')
+const { SubjectListViewModel } = require('../miniprogram/viewmodels/subject-list-viewmodel.js')
 const remote = require('../miniprogram/repositories/remote-data-repository.js')
 const api = require('../miniprogram/repositories/api-transport.js')
 const auth = require('../miniprogram/repositories/auth-repository.js')
@@ -14,7 +14,7 @@ let attempts = 0, deletes = 0, fail = false, cleared = false, modal, synced = fa
 const toasts = []
 api.request = async (method, path, data, options) => {
   if (method === 'DELETE') {
-    assert.equal(path, '/me/wrong-questions')
+    assert.equal(path, '/me/subjects/a/wrong-questions')
     assert.ok(options.idempotencyKey)
     assert.equal(options.token, 'u1')
     deletes++
@@ -55,17 +55,21 @@ async function main() {
   vm.load()
   await remote.refreshOverview(storage)
   await vm.refreshRemote()
-  vm.setChip('repeat')
-  assert.deepEqual((await vm.refreshRemote()).data.eligible[0].bankIds, ['public'])
-  vm.setChip('recent')
-  assert.deepEqual((await vm.refreshRemote()).data.eligible[0].bankIds, ['old'])
-  vm.setChip('all')
+  assert.deepEqual(vm.buildViewData().subject.bankIds, ['public', 'old'])
   assert.equal((await vm.createPracticeCommand()).command.type, 'navigate')
   assert.equal(attempts, 2, '题库下架后刷新范围并仅重试一次')
-  vm.setSubject('a', 'public')
+  assert.deepEqual(vm.buildViewData().subject.bankIds, ['public'])
   const page = { ...definition, viewModel: vm, data: (await vm.refreshRemote()).data, setData(patch) { Object.assign(this.data, patch) } }
+  assert.equal(vm.prepareCollectionChange(null, { ...page.data.subject, id: 'other' }), null, '不能清空与页面不符的科目')
   page.handleClearBook()
-  assert.match(modal.content, /所有科目.*客观错题.*主观复习/)
+  facet.count++
+  await modal.success({ confirm: true })
+  assert.equal(deletes, 0, '确认时题数发生变化，应重新确认')
+  assert.match(toasts.pop(), /重新确认/)
+  facet.count--
+  page.handleClearBook()
+  assert.match(modal.content, /课程.*7 道错题.*其他科目/)
+  assert.doesNotMatch(modal.content, /主观/)
   await modal.success({ confirm: false })
   assert.equal(deletes, 0)
   page.handleClearBook()
@@ -79,8 +83,7 @@ async function main() {
     storage.set('qandaOnline:u1:essay', { id: 'essay', cloudConfirmed: true, assessmentCommands: { short: command },
       items: [{ itemId: 'short', question: { id: 'essay1', type: 'SHORT_ANSWER' } }],
       [field]: { items: [{ itemId: 'short', outcome: 'SELF_RATED', selfAssessment: 'WRONG' }] } })
-    await assert.rejects(vm.prepareClearWrongBook()(), /同步/)
-    assert.equal(deletes, 0, '待上传的主观自评不能在清空后重新收录')
+    assert.equal(require('../miniprogram/repositories/local-learning.js').hasPendingReview(storage, {}, 'a'), false, '主观自评不妨碍清空错题')
   }
   storage.set('qandaPracticeRecords:u1', { session: {} })
   storage.set('qandaOnline:u1:session', {
@@ -88,18 +91,20 @@ async function main() {
     items: [{ itemId: 'i0', question: { id: '0', type: 'TRUE_FALSE', stem: '旧题干' } }],
     immediateFacts: [{ itemId: 'i0', outcome: 'WRONG', confirmedAt: '2026-11-01T00:00:00Z' }]
   })
+  assert.equal(require('../miniprogram/repositories/local-learning.js').hasPendingReview(storage, {}, 'b'), false, '其他科目独立同步')
+  page.data = vm.buildViewData()
   page.handleClearBook()
   await modal.success({ confirm: true })
   assert.match(toasts.pop(), /同步/)
   assert.equal(deletes, 0, '尚未同步的即时错题不能被静默忽略')
   synced = true
-  await vm.refreshRemote({ force: true })
+  page.data = (await vm.refreshRemote({ force: true })).data
   assert.ok(vm.buildViewData().items.every(item => item.stem !== '旧题干'), '已同步快照不能覆盖当前题干')
   fail = true
   page.handleClearBook()
   await modal.success({ confirm: true })
   assert.equal(page.data.items.length, 5)
-  assert.equal(page.data.bankFilter, 'public')
+  assert.equal(page.data.subject.id, 'a')
   assert.equal(toasts.pop(), '稍后重试')
   fail = false
   page.handleClearBook()
@@ -110,13 +115,15 @@ async function main() {
   await pending
   assert.equal(deletes, 2, '一次失败和一次成功')
   assert.equal(page.data.items.length, 0)
-  assert.equal(page.data.bankFilter, '')
-  assert.equal(page.data.subjectiveCount, 0)
-  assert.equal(vm.setChip('repeat').data.items.length, 0, '不重用清空前的筛选缓存')
+  assert.equal(page.data.subject, null)
+  assert.equal(page.data.totalCount, 0)
+  assert.equal((await vm.reload()).data.items.length, 0, '不重用清空前的缓存')
   assert.equal(remote.getOverview(storage).wrongCount, 7)
-  assert.equal(new StatsViewModel({ storage }).load().data.entries.wrong.value, '0')
-  vm.load({ type: 'favorite' })
-  assert.equal(vm.prepareClearWrongBook(), null)
-  console.log('错题本下架重试、按条件选库、清空确认、账号隔离、失败保留与复盘计数通过')
+  assert.equal(remote.getOverview(storage).wrongBookCount, 0)
+  const entries = new SubjectListViewModel({ storage }).load().data.entries
+  assert.equal(entries.find(entry => entry.key === 'wrong').badge, '', '清空后首页错题入口不再显示数量')
+  assert.equal(entries.find(entry => entry.key === 'favorite').badge, '共 1 题')
+  assert.equal(vm.prepareCollectionChange(), null)
+  console.log('错题本下架重试、跨题库练习、清空确认、账号隔离、失败保留与首页计数通过')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

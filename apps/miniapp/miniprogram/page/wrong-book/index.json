@@ -7,7 +7,6 @@
   "enablePullDownRefresh": true,
   "onReachBottomDistance": 100,
   "usingComponents": {
-    "bottom-sheet": "../../components/bottom-sheet/index",
     "rich-content": "../../components/rich-content/index"
   }
 }

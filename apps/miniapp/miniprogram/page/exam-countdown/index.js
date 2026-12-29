@@ -4,7 +4,10 @@ const { ExamCountdownViewModel } = require('../../viewmodels/exam-countdown-view
 const { colors } = require('../../utils/design-tokens.js')
 Page(withPageLifecycle({
   data: ExamCountdownViewModel.getInitialData(),
-  onLoad() { this.viewModel = new ExamCountdownViewModel({ storage: createWxStorageAdapter() }) },
+  onLoad(options) {
+    this.viewModel = new ExamCountdownViewModel({ storage: createWxStorageAdapter() })
+    if (options && options.add === '1') this.handleAddExam()
+  },
   handlePreferencesUpdated() { if (this.viewModel) this.applyViewModelResult(this.viewModel.load()) },
   onShow() { this.applyViewModelResult(this.viewModel.load()) },
   handleAddExam() { this.applyViewModelResult(this.viewModel.openEditor()) },

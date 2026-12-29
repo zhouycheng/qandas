@@ -59,14 +59,45 @@ async function main() {
   const committedRating = { ...ratingBase, selfRatedCorrectCount: 0, selfRatedWrongCount: 1, assessmentFacts: [{ itemId: 'short', selfAssessment: 'WRONG' }] }
   assert.equal(learning.overview(committedRating, [rated]).selfRatedWrongCount, 1, '自评已写入但回执丢失时不重复统计')
   const unratedBase = { ...ratingBase, questionFacts: [{ ...ratingBase.questionFacts[0], selfAssessment: null }] }
-  assert(!learning.matchesCollection(learning.collectionRows(unratedBase, [rated], false)[0], { chip: 'subjective' }))
-  assert(learning.matchesCollection(learning.collectionRows(unratedBase, [rated], true)[0], { chip: 'subjective' }), '本地首次自评为错时立即增加主观错题')
+  assert.deepEqual(learning.collectionRows(unratedBase, [rated], false), [])
+  assert.deepEqual(learning.collectionRows(unratedBase, [rated], true), [], '主观自评不进本机错题本')
+  const previous = { wrongBookCount: 1, masteredCount: 0, collectionQuestionFacts: [{ questionId: 'q1', judgment: 'WRONG', wrongCount: 2, rightCount: 0 }] }
+  const improved = [{ id: 'instant', immediateOnly: true, localResult: { submittedAt: '2026-12-29T06:00:00Z', items: [{ itemId: 'i1', question: { id: 'q1', type: 'SINGLE_CHOICE' }, outcome: 'CORRECT' }] } }]
+  assert.equal(learning.overview(previous, improved).wrongBookCount, 1)
+  assert.equal(learning.overview(previous, improved).masteredCount, 1)
+  assert(learning.matchesCollection(learning.collectionRows(previous, improved, true)[0], {}))
   const original = snapshot(1); original.offlineGrading[0].explanation = '题'.repeat(400000)
   const large = await vault.seal(storage, original)
   assert(large.items[0].gradingRef.blocks.length > 1)
   assert.equal((await vault.read(storage, large.items[0].gradingRef, large.items[0].question)).explanation.length, 400000)
-  const fullStorage = memory(); fullStorage.info = () => ({ currentSize: 7100, limitSize: 10240 })
-  await assert.rejects(vault.seal(fullStorage, snapshot(1)), /空间不足/)
+  const high = memory()
+  let inspections = 0
+  high.info = () => { inspections++; return { currentSize: 8200, limitSize: 10240 } }
+  const first = await vault.seal(high, snapshot(100))
+  assert.equal(inspections, 1, '整卷按微信实际额度检查一次，超过旧阈值仍可进入')
+  high.set('qandaTrialPractice', { sessions: [first] }); vault.publish(first)
+  const reused = await vault.seal(high, snapshot(100), 'guest', { previous: first })
+  assert.deepEqual(reused.items, first.items, '同一练习续答复用已读回校验的答案')
+  const changed = snapshot(100)
+  changed.offlineGrading[2].explanation = '本次更新的解析'
+  const updated = await vault.seal(high, changed, 'guest', { previous: first })
+  assert.notDeepEqual(updated.items[2].gradingRef, first.items[2].gradingRef)
+  vault.discard(updated, high)
+  assert.equal((await vault.read(high, first.items[2].gradingRef, first.items[2].question)).explanation, '加密解析')
+  const fullStorage = memory(); fullStorage.info = () => ({ currentSize: 10180, limitSize: 10240 })
+  await assert.rejects(vault.seal(fullStorage, snapshot(1)), /小程序缓存空间不足/)
+  assert.equal(fullStorage.keys().length, 0, '无法为作答留出空间时撤销全部暂存块')
+  fullStorage.info = () => ({ currentSize: 120, limitSize: -1 })
+  await vault.seal(fullStorage, snapshot(1))
+  fullStorage.info = () => { throw Error('不可用') }
+  await vault.seal(fullStorage, snapshot(1))
+  const orphan = memory()
+  const orphanKey = vault.PREFIX + 'guest:abandoned'
+  orphan.set(orphanKey, {})
+  orphan.info = () => ({ currentSize: orphan.get(orphanKey) ? 10190 : 8000, limitSize: 10240 })
+  const recovered = await vault.seal(orphan, snapshot(1))
+  assert.equal(orphan.get(orphanKey), undefined)
+  assert.deepEqual((await vault.read(orphan, recovered.items[0].gradingRef, recovered.items[0].question)).correctAnswer, ['A'])
   const interrupted = memory(), setEncrypted = interrupted.setEncrypted
   let writes = 0
   interrupted.setEncrypted = async (key, value) => { if (++writes === 2) throw Error('interrupted'); return setEncrypted(key, value) }

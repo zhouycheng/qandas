@@ -1,5 +1,5 @@
 const { getDefaultPracticeRoute } = require('./preference-repository.js')
-const { routeQuery, feedbackForMode } = require('../utils/practice-presets.js')
+const { routeQuery, feedbackForMode, practiceCount } = require('../utils/practice-presets.js')
 async function preparePracticeRoute(storage, repository, scope, overrides) {
   const route = Object.assign({}, getDefaultPracticeRoute(storage), overrides)
   route.feedback = feedbackForMode(route)
@@ -10,7 +10,7 @@ async function preparePracticeRoute(storage, repository, scope, overrides) {
     ...(scope.selectionKind === 'NORMAL' ? { completeFirstGroup: true } : {})
   })
   let preview = await repository.previewRemotePracticeScope(storage, requestScope)
-  if (preview.availableCount > requested && preview.availableCount <= 10) {
+  if (practiceCount(preview.availableCount, requested) > requested) {
     preview = await repository.previewRemotePracticeScope(storage, Object.assign({}, requestScope, { count: preview.availableCount }))
   }
   if (route.countAll === '1' && preview.availableCount > 1000) throw new Error('每次最多 1000 题，请缩小范围后选择全部')

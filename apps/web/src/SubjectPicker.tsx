@@ -41,7 +41,7 @@ export function SubjectPicker({ filters, active, close, pick }: {
       {majors.error && <Status {...majors}/>}
       <div className="scope-options" role="group" aria-label="年级">
         <span>年级</span>
-        <button aria-label="全部年级" aria-pressed={!draft.grade} onClick={() => setDraft({...draft,grade:undefined})}>全部</button>
+        <button aria-label="不选年级" aria-pressed={!draft.grade} onClick={() => setDraft({...draft,grade:undefined})}>不选年级</button>
         {grades.map(grade => <button key={grade.id} aria-pressed={draft.grade===grade.id}
           onClick={() => setDraft({...draft,grade:grade.id})}>{grade.name}</button>)}
       </div>
@@ -57,7 +57,7 @@ export function SubjectPicker({ filters, active, close, pick }: {
         }}><CircleX size={17}/></button>}
       </div>
       <div className="scope-summary">
-        <h3 aria-live="polite">可选科目{rows && <span>{rows.length}</span>}</h3>
+        <h3 aria-live="polite">{filtered ? '可选科目' : '通用科目'}{rows && <span>{rows.length}</span>}</h3>
         <button onClick={reset} disabled={!filtered && !keyword}><RotateCcw size={14}/>重置筛选</button>
       </div>
       {!rows ? <Status {...subjects}/> : rows.length ?
@@ -71,7 +71,7 @@ export function SubjectPicker({ filters, active, close, pick }: {
           </button>)}
         </div> : <div className="scope-empty" role="status">
           <strong>没有找到匹配的科目</strong>
-          <span>请更换关键词或重置筛选</span>
+          <span>请更换关键词或调整学院、专业和年级</span>
         </div>}
     </div>
   </Modal>

@@ -38,7 +38,8 @@ async function main() {
   global.wx = { navigateTo(options) { route = options.url; options.success({}); options.complete({}) } }
   require('../miniprogram/page/wrong-book/index.js')
   delete global.Page
-  page.handleItemTap.call({ data: { type: 'wrong' } }, { currentTarget: { dataset: { id: questions[0].id } } })
+  const items = [{ id: questions[0].id, available: true }]
+  page.handleItemTap.call({ data: { type: 'wrong', items } }, { currentTarget: { dataset: { id: questions[0].id } } })
   const wrongOptions = Object.fromEntries(new URL('https://fixture.invalid' + route).searchParams)
   assert.equal(wrongOptions.id, questions[0].id)
   assert.equal(wrongOptions.latest, '1', '错题点击进入完整复习详情')
@@ -62,7 +63,7 @@ async function main() {
   assert.equal(reopened.load(wrongOptions).data.correctText, '')
   assert.equal((await reopened.refreshRemote(wrongOptions)).data.correctText, 'B', '重新显示恢复答案')
 
-  page.handleItemTap.call({ data: { type: 'favorite' } }, { currentTarget: { dataset: { id: questions[0].id } } })
+  page.handleItemTap.call({ data: { type: 'favorite', items } }, { currentTarget: { dataset: { id: questions[0].id } } })
   assert.equal(new URL('https://fixture.invalid' + route).searchParams.has('latest'), false)
   for (let index = 0; index < questions.length; index++) {
     const question = questions[index], vm = new QuestionDetailViewModel({ repository, storage })
@@ -72,12 +73,17 @@ async function main() {
     assert.equal(hidden.correctText, '')
     assert.equal(hidden.explanation, '')
     assert(hidden.options.every(option => !option.isCorrectOption))
+    assert(hidden.options.every(option => option.state === 'idle'))
     if (question.blankCount) assert.equal(hidden.blankInputs.length, question.blankCount, '公开填空保留空位数')
     const shown = (await vm.refreshRemote({ id: encodeURIComponent(question.id), latest: '1' })).data
     assert.equal(shown.canReveal, true)
     assert.equal(shown.correctText, expectedAnswers[index], question.type)
     assert.equal(shown.explanation, question.explanation)
     assert.deepEqual(shown.scoringPoints, question.scoringPoints || [])
+    if (question.type === 'MULTIPLE_CHOICE') {
+      assert.equal(shown.isMultiple, true)
+      assert.deepEqual(shown.options.map(o => o.state), ['correct', 'idle', 'correct'], '查看参考答案时不会把未作答标成漏选')
+    }
     if (question.material) assert.equal(shown.material.passage, '完整阅读材料')
     vm.release(); remote.releaseQuestion(question.id)
   }

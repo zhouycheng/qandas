@@ -111,6 +111,8 @@ async function main() {
   reading.showQuestionAtIndex(2)
   assert.equal(reading.getViewData().readingGroupNumber, 2, '随机题序按材料修订识别题组')
 
+  const editor = new PracticePresetsViewModel({ storage: store })
+  const oldPreset = editor.createFromConfig('旧预设', { mode: 'practice', feedback: 'IMMEDIATE', order: 'order', count: 20, duration: 10 }).value
   const bank = new BankDetailViewModel({ storage: store })
   bank.buildViewData = () => ({})
   bank.repository = { ...bank.repository, getSubjectSummaries: () => [], getSubjectDetail: () => null }
@@ -122,19 +124,21 @@ async function main() {
   assert.equal(reusedDefault.command.title, '该配置已存在')
   assert.equal(reusedDefault.data.sheetPresetName, '日常练习')
   assert.equal(preferences.getPreferences(store).practicePresets.length, initialCount, '复用已有项无需写入存储')
-  bank.setSheetCount(20)
-  bank.selectDuration(10)
-  store.full = true
+  bank.selectSheetPreset(1)
+  assert.equal(bank.sheet.presetId, oldPreset.id)
+  assert.equal(bank.setSheetOrder('random').data.sheetStartSummary, '8 题 · 10 分钟')
   assert.match(bank.saveSheetPreset().command.title, /存储/)
   assert.equal(bank.sheet.count, 20, '保存失败保留当前配置')
+  assert.equal(bank.sheet.order, 'random')
+  assert.equal(bank.sheet.duration, 10)
   store.full = false; bank.saveSheetPreset()
   const savedPreset = preferences.getPreferences(store).practicePresets.at(-1)
-  assert.equal(savedPreset.name, '练习·即时反馈·顺序 - 全部 - 10分钟')
+  assert.equal(savedPreset.name, '练习·即时反馈·随机·20题·10分钟')
   assert.equal(bank.buildSheetData().sheetPresetName, savedPreset.name)
   assert.equal(savedPreset.count, 20, '当前只有八题也保存请求题量二十')
   assert.equal(preferences.getPreferences(store).defaultPracticePresetId, 'daily')
-  const renamer = new PracticePresetsViewModel({ storage: store })
-  renamer.edit(savedPreset.id); renamer.change('name', '我的复习'); renamer.save(false)
+  editor.edit(savedPreset.id); editor.change('name', '我的复习')
+  assert.deepEqual(editor.save().value, { ...savedPreset, name: '我的复习' })
   const beforeRepeat = preferences.getPreferences(store).practicePresets.length
   for (let i = 0; i < 5; i++) {
     const duplicate = bank.saveSheetPreset()
@@ -143,17 +147,25 @@ async function main() {
     assert.equal(bank.sheet.presetId, savedPreset.id)
   }
   assert.equal(preferences.getPreferences(store).practicePresets.length, beforeRepeat, '连续点击不创建重复项')
-  bank.setSheetCount('ALL'); bank.saveSheetPreset()
-  assert.equal(preferences.getPreferences(store).practicePresets.at(-1).count, 'ALL')
-
-  bank.sheetTarget.questionCount = 80
-  for (const [count, tier] of [[10, 1], [20, 2], [40, 3]]) {
-    bank.setSheetCount(count); bank.setSheetMode('test'); bank.selectDuration(20)
+  bank.selectSheetPreset(0)
+  bank.setSheetOrder('random')
+  bank.saveSheetPreset()
+  const all = preferences.getPreferences(store).practicePresets.at(-1)
+  assert.equal(all.name, '练习·即时反馈·随机')
+  assert.equal(all.count, 'ALL')
+  assert.equal(all.duration, 0)
+  for (const [mode, name, feedback, order] of [['test', '模拟考', 'AFTER_FINISH', 'random'], ['view', '背题', 'IMMEDIATE', 'order']]) {
+    bank.setSheetMode(mode)
     bank.saveSheetPreset()
-    assert.equal(preferences.getPreferences(store).practicePresets.at(-1).name, `模拟考 - ${tier}档 - 20分钟`)
+    const preset = preferences.getPreferences(store).practicePresets.at(-1)
+    assert.equal(preset.name, name)
+    assert.equal(preset.feedback, feedback)
+    assert.equal(preset.order, order)
+    assert.equal(preset.count, 'ALL')
+    assert.equal(preset.duration, 0)
+    assert.equal(bank.saveSheetPreset().command.title, '该配置已存在')
   }
-  bank.setSheetCount('ALL'); bank.setSheetMode('view'); bank.saveSheetPreset()
-  assert.equal(preferences.getPreferences(store).practicePresets.at(-1).name, '背题 - 全部 - 不限时')
+  assert.deepEqual(preferences.getPreferences(store).practicePresets[1], oldPreset, '切换和保存配置不更改旧预设')
   const originalRequest = api.request
   store.set('qandaAuth', { provider: 'email', userId: 'fixture', token: 'fixture' })
   let reply = { items: [{ id: 'old', version: 1 }, { id: 'new', version: 1 }], total: 2 }

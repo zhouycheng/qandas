@@ -1,4 +1,5 @@
 @import "../../styles/practice.wxss";
+@import "../../styles/practice-review.wxss";
 
 .pra-viewport .pra-body.pra-reading { display: flex; flex-direction: column; padding: 0; }
 .reading-meta { padding: 8px var(--practice-gutter); }
@@ -23,7 +24,7 @@
 .reading-question-content { padding: 0 var(--practice-gutter) 18px; }
 .reading-question-content .pra-stem { margin: 0 0 12px; }
 .reading-response textarea { min-height: 140px; }
-.reading-tools { flex: none; padding: 4px var(--practice-gutter); border-top: 1rpx solid var(--line); }
+.reading-tools { flex: none; padding: 0 var(--practice-gutter); border-top: 1rpx solid var(--line); }
 .reading-tools .pra-tools { margin: 0; padding: 0; }
 .reading-preview.q-button.q-button { position: absolute; left: 0; bottom: 0; display: flex; gap: 14px; padding: 0 var(--practice-gutter); margin: 0; height: var(--reading-preview-height); border: 0; border-radius: 18px 18px 0 0; box-shadow: 0 -4px 18px rgba(33,49,75,.07), 0 -1px 0 rgba(33,49,75,.05); background: var(--card); text-align: left; }
 .reading-brief { flex: 1; min-width: 0; }
@@ -38,9 +39,6 @@
 .reading-ring-value { border: 3px solid var(--brand); clip: rect(0,32px,64px,0); }
 .ring-left { transform: rotate(180deg); }
 .pra-keyboard-open .reading-meta, .pra-keyboard-open .reading-question-heading { display: none; }
-
-.res-pager { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; color: var(--text-sub); font-variant-numeric: tabular-nums; }
-.res-pager .q-button.q-button { margin: 0; padding: 0 12px; background: transparent; }
 
 .analysis-layer { position: fixed; left: 0; right: 0; z-index: 9000; overflow: hidden; pointer-events: none; }
 .analysis-mask { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(15, 23, 42, .18); opacity: 0; pointer-events: none; }
@@ -59,5 +57,3 @@
 .practice-content-update text { padding: 12rpx; color: var(--primary-color, #2463eb); }
 
 .practice-latest-link { display: inline-flex; align-items: center; flex-shrink: 0; min-height: 88rpx; margin: 0; padding: 0 16rpx; border: 0; background: transparent; font-size: 24rpx; line-height: 1.4; color: var(--primary-color, #2463eb); }
-
-.card-group-title { margin: 16rpx 0 12rpx; color: var(--text-main); font-size: var(--font-secondary); font-weight: 600; }

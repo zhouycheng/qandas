@@ -17,7 +17,7 @@
  *
  * 四个实现细节（都是踩过坑才补上的）：
  *   1. `{{item.id}}` 必须按 **最近的 wx:for 作用域** 解析。页面上往往有多个
- *      `{{item.value}}`（countOptions / durationOptions / modeOptions），
+ *      `{{item.value}}`（如 modeOptions 中的选项），
  *      不按作用域取就会拿错数组，产生大量假阳性。
  *   2. **`data-subject-id` 在运行时是 `dataset.subjectId`**（连字符转驼峰）。
  *      漏掉这一步，处理函数读到的全是 undefined，会把正常按钮全判成无反应。

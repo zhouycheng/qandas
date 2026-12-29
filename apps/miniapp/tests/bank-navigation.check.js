@@ -5,7 +5,6 @@ const { compileFunction } = require('node:vm')
 const filters = require('../miniprogram/repositories/catalog-filters.js')
 const api = require('../miniprogram/repositories/api-transport.js')
 const auth = require('../miniprogram/repositories/auth-repository.js')
-const repository = require('../miniprogram/repositories/practice-repository.js')
 const { SubjectListViewModel } = require('../miniprogram/viewmodels/subject-list-viewmodel.js')
 
 async function main() {
@@ -30,21 +29,13 @@ async function main() {
     setData(patch) { Object.assign(this.data, patch) },
     getTabBar: () => ({ setSelected: route => { selected = route } })
   })
-  const recentPage = Object.assign({}, page, { data: { ...page.data }, viewModel: {
-    storage, repository: { getAuth: () => ({ loggedIn: true, token: 'a' }), getRemoteRecent: () => [],
-      refreshRemote: async () => ({ items: [] }) }
-  } })
-  await recentPage.refreshRecentVisibility()
-  assert.equal(recentPage.data.hasRecentPractice, false)
-  recentPage.viewModel.repository.refreshRemote = async () => ({ items: [{ id: 'session' }] })
-  await recentPage.refreshRecentVisibility()
-  assert.equal(recentPage.data.hasRecentPractice, true)
   const opened = []
   let searched = ''
   page.viewModel = {
-    storage, repository,
+    storage,
     beginFilterRefresh() {}, cancelFilterRefresh() {},
     load: () => null,
+    switchSubject: id => ({ data: { subjectId: id } }),
     clearSearch: () => ({ data: { searchKeyword: '', searchActive: false, searchResults: [] } }),
     refreshRemote: async id => { opened.push(['subject', id]); return { data: { catalogLoading: false } } },
     openPublicBank: async id => { opened.push(['bank', id]); return { data: { subjectId: 's', catalogLoading: false } } },
@@ -76,11 +67,14 @@ async function main() {
   await cold.onShow()
   assert.deepEqual(opened.at(-2), ['bank', 'shared'], '分享冷启动按公开 ID 读取')
   assert.deepEqual(opened.at(-1), ['chapter', 's', 'shared', 'shared-chapter'])
+  await cold.handleSubjectSwitch({ currentTarget: { dataset: { subjectId: 's' } } })
+  assert.deepEqual(opened.at(-1), ['subject', 's'], '直达单库后点击当前科目打开完整目录')
+  assert.equal(cold.routeBankId, '')
 
   filters.save(storage, { collegeId: 'a', grade: 2 })
   filters.save(storage, { majorId: 'm' })
   page.data.searchKeyword = '原关键词'
-  page.data.filterColleges = [{ id: '', name: '全部学院' }, { id: 'b', name: '学院乙' }]
+  page.data.filterColleges = [filters.NO_COLLEGE, { id: 'b', name: '学院乙' }]
   await page.handleCollegeFilter({ detail: { value: '1' } })
   assert.deepEqual(filters.read(storage), { collegeId: 'b', majorId: '', grade: 2 })
   assert.equal(page.data.filterColleges[page.data.filterCollegeIndex].name, '学院乙')
@@ -95,6 +89,14 @@ async function main() {
   assert.equal(searched, '原关键词', '切筛选后重查当前搜索')
   assert.equal(page.routeBankId, '')
   assert.equal(page.data.searchLoading, false)
+  assert.equal(page.data.filterToggle.enabled, true)
+  await page.handleFilterToggle()
+  assert.equal(page.data.hasFilters, false)
+  assert.equal(page.data.filterToggle.restoring, true)
+  assert.equal(page.data.searchKeyword, '原关键词')
+  await page.handleFilterToggle()
+  assert.deepEqual(filters.read(storage), { collegeId: 'b', majorId: '', grade: 2 })
+  assert.equal(page.data.filterToggle.restoring, false)
   auth.saveAuth(storage, { provider: 'email', userId: 'other', token: 'token' })
   assert.equal(filters.read(storage).collegeId, 'b', '账号切换保留本机选择')
   await page.handleGradeFilter({ detail: { value: '0' } })
@@ -120,7 +122,9 @@ async function main() {
   assert.equal((bankMarkup.match(/<picker class="catalog-picker"/g) || []).length, 3)
   assert(!homeMarkup.includes('catalog-filters'))
   assert(!bankMarkup.includes('<page-header'))
-  assert(bankMarkup.includes('class="rail" wx:if="{{hasRecentPractice || subjects.length}}"'), '左栏仅在有最近练习或科目时占位')
+  assert(bankMarkup.includes('class="rail" wx:if="{{subjects.length || subjectsHasMore}}"'), '左栏保留后续科目的分页入口')
+  assert.match(bankMarkup, /class="rail-inner">\s*<view wx:for="\{\{subjects\}\}"/, '左栏从第一门科目开始显示')
+  assert(!/全部(学院|专业|年级)/.test(bankMarkup), '未选分类不承诺展示所有课程')
   assert(bankMarkup.includes('class="panel"'))
   const idle = new SubjectListViewModel({ storage }).openBank().command
   assert.equal(idle.type, 'switchTab')

@@ -1,9 +1,8 @@
 const MODES = [
-  { value: 'practice', label: '练习', description: '按本次配置查看对错、答案和解析' },
-  { value: 'test', label: '模拟考', description: '交卷后统一查看对错、答案和解析' },
-  { value: 'view', label: '背题', description: '直接查看题目、答案和解析' }
+  { value: 'practice', label: '练习', description: '可逐题看答案' },
+  { value: 'test', label: '模拟考', description: '交卷看成绩' },
+  { value: 'view', label: '背题', description: '直接看答案' }
 ]
-const DURATIONS = [0, 10, 20, 35].map(value => ({ value, label: value ? value + ' 分钟' : '不限时' }))
 const INITIAL_PRESET = { id: 'daily', name: '日常练习', mode: 'practice', feedback: 'IMMEDIATE', order: 'order', count: 'ALL', duration: 0 }
 function feedbackForMode(config) {
   return config.mode === 'test' ? 'AFTER_FINISH' : config.mode === 'view' ? 'IMMEDIATE' : config.feedback === 'AFTER_FINISH' ? 'AFTER_FINISH' : 'IMMEDIATE'
@@ -27,7 +26,12 @@ function defaultPreset(preferences) {
   return normalized.practicePresets.find(p => p.id === normalized.defaultPracticePresetId)
 }
 function describePreset(preset) {
-  return MODES.find(m => m.value === preset.mode).label + (preset.mode === 'practice' ? ' · ' + feedbackLabel(preset) + ' · ' + orderLabel(preset) : '') + ' · ' + (preset.count === 'ALL' ? '全部' : preset.count + ' 题') + ' · ' + (preset.duration ? preset.duration + ' 分钟' : '不限时')
+  const parts = [MODES.find(m => m.value === preset.mode).label]
+  if (preset.mode === 'view') parts.push('直接看答案', '顺序浏览')
+  else parts.push(feedbackForMode(preset) === 'IMMEDIATE' ? '每题确认后看答案' : '交卷后看答案', orderLabel(preset) + '出题')
+  if (preset.count !== 'ALL') parts.push(preset.count + ' 题')
+  if (preset.duration && preset.mode !== 'view') parts.push(preset.duration + ' 分钟')
+  return parts.join(' · ')
 }
 function routeForPreset(preset) {
   const count = validCount(preset.count) ? preset.count : INITIAL_PRESET.count
@@ -42,18 +46,8 @@ function timeLimitSeconds(route) {
   if (!validDuration(minutes)) throw new Error('答题时间应为 0～1440 的整数分钟')
   return minutes ? minutes * 60 : null
 }
-function countOptions(total, configured) {
-  if (!total) return []
-  const values = new Set()
-  if (total > 10) {
-    const steps = [5, 10, 20, 40, 50, 80, 100, 200, 400, 500, 800, 1000]
-    for (const ratio of [1 / 8, 1 / 4, 1 / 2]) {
-      const target = total * ratio
-      values.add(steps.reduce((best, value) => Math.abs(value - target) <= Math.abs(best - target) ? value : best))
-    }
-    if (validCount(configured) && configured !== 'ALL') values.add(configured)
-  }
-  return [...values].filter(value => value < total).sort((a, b) => a - b).map(value => ({ value, label: value + ' 题', disabled: false }))
-    .concat({ value: 'ALL', label: '全部', disabled: total > 1000 })
+// 十题以内默认练全部，较多时按预设取题。
+function practiceCount(total, configured) {
+  return total <= 10 || configured === 'ALL' ? total : Math.min(total, configured)
 }
-module.exports = { MODES, DURATIONS, INITIAL_PRESET, feedbackForMode, feedbackLabel, orderForMode, orderLabel, validCount, validDuration, normalizePresets, defaultPreset, describePreset, routeForPreset, routeQuery, timeLimitSeconds, countOptions }
+module.exports = { MODES, INITIAL_PRESET, feedbackForMode, feedbackLabel, orderForMode, orderLabel, validCount, validDuration, normalizePresets, defaultPreset, describePreset, routeForPreset, routeQuery, timeLimitSeconds, practiceCount }

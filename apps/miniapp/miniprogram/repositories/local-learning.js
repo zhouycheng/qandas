@@ -15,17 +15,16 @@ function snapshots(storage, includeImmediate) {
     return { ...snapshot, immediateOnly: true, localResult: { items, submittedAt: snapshot.immediateFacts.reduce((latest, item) => item.confirmedAt > latest ? item.confirmedAt : latest, '') } }
   }).filter(s => s && s.localResult).sort((a, b) => Date.parse(a.localResult.submittedAt) - Date.parse(b.localResult.submittedAt))
 }
-// 历史回看可能只有 result。自评独立于交卷上传，不能只检查合并后的错题列表。
-function hasPendingReview(storage, overview) {
+// 仅当前科目尚未上传的客观错题会影响清空；自评走独立通道。
+function hasPendingReview(storage, overview, subjectId) {
   const sessions = new Set(overview.includedSessionIds || [])
   const included = new Set(overview.includedItemIds || [])
-  return accountSnapshots(storage).some(snapshot => {
-    const ratings = Object.values(snapshot.assessmentCommands || {})
-    if (ratings.some(command => command.value === 'WRONG' || command.nextValue === 'WRONG' ||
-      command.body && command.body.assessment === 'WRONG')) return true
+  return snapshots(storage, true).some(snapshot => {
     if (sessions.has(snapshot.id)) return false
-    const items = snapshot.localResult ? snapshot.localResult.items : snapshot.immediateFacts || []
-    return items.some(item => !included.has(item.itemId) && (item.outcome === 'WRONG' || item.selfAssessment === 'WRONG'))
+    return snapshot.localResult.items.some(item => {
+      const scope = item.question && item.question.subjectId || snapshot.route && snapshot.route.subjectId
+      return (!scope || scope === subjectId) && !included.has(item.itemId) && item.outcome === 'WRONG'
+    })
   })
 }
 function pending(snapshots, overview) {
@@ -73,8 +72,8 @@ function overview(base, records) {
   const count = (all, test) => Array.from(all.values()).filter(test).length
   for (const [field, test] of Object.entries({ answeredCount: q => !!q.judgment, distinctQuestionCount: q => !!q.judgment, correctCount: q => q.judgment === 'CORRECT', wrongCount: q => q.judgment === 'WRONG' })) value[field] = (value[field] || 0) + count(after, test) - count(before, test)
   const collectionBefore = facts(base || {}, [], true), collectionAfter = facts(base || {}, records, true)
-  for (const [field, judgment] of [['wrongBookCount', 'WRONG'], ['masteredCount', 'CORRECT']]) {
-    const test = q => q.wrongCount > 0 && q.judgment === judgment
+  for (const field of ['wrongBookCount', 'masteredCount']) {
+    const test = q => q.wrongCount > 0 && (field === 'wrongBookCount' || q.judgment === 'CORRECT')
     value[field] = (value[field] || 0) + count(collectionAfter, test) - count(collectionBefore, test)
   }
   value.objectiveAccuracy = value.objectiveAnsweredCount ? value.objectiveCorrectCount / value.objectiveAnsweredCount : null
@@ -118,20 +117,17 @@ function collectionRows(base, records, withPending) {
   for (const snapshot of records) for (const item of snapshot.localResult.items) metadata.set(item.question.id, { item, snapshot })
   return Array.from(facts(base || {}, withPending ? records : [], true).values()).map(q => {
     const source = q.item ? q : metadata.get(q.questionId)
-    if (!source) return null
+    if (!source || !['CORRECT', 'WRONG'].includes(q.judgment)) return null
     const item = source.item, snapshot = source.snapshot, question = item.question
     return { questionId: question.id, questionBankId: question.questionBankId || snapshot.questionBankId, subjectId: snapshot.route && snapshot.route.subjectId || question.subjectId,
       questionBankName: snapshot.title || '', subjectName: question.subjectName || '', stem: question.stem, type: question.type, contentFormat: question.contentFormat,
-      lastOutcome: q.judgment, lastPracticedAt: q.lastPracticedAt, selfAssessment: q.selfAssessment === undefined ? item.selfAssessment : q.selfAssessment, rightCount: q.rightCount, wrongCount: q.wrongCount,
+      lastOutcome: q.judgment, lastPracticedAt: q.lastPracticedAt, rightCount: q.rightCount, wrongCount: q.wrongCount,
       available: !(snapshot.revisionUpdates || []).some(row => row.questionId === question.id && !row.available) }
   }).filter(Boolean)
 }
 function matchesCollection(row, options) {
   if (options.subjectId && row.subjectId !== options.subjectId || options.questionBankId && row.questionBankId !== options.questionBankId) return false
-  if (options.chip === 'subjective') return row.lastOutcome === 'SELF_RATED' && row.selfAssessment === 'WRONG'
-  if (row.lastOutcome !== 'WRONG' || !row.wrongCount) return false
-  if (options.chip === 'repeat' && row.wrongCount < 2 || options.chip === 'recent' && Date.parse(row.lastPracticedAt) < Date.now() - 7 * 86400000) return false
-  return true
+  return row.wrongCount > 0 && (row.lastOutcome === 'WRONG' || row.lastOutcome === 'CORRECT')
 }
 module.exports.collectionRows = collectionRows
 module.exports.matchesCollection = matchesCollection

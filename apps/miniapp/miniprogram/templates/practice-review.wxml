@@ -1,0 +1,87 @@
+<view id="review-list" class="res-review" aria-label="{{documentCount === total ? '文档回顾' : '逐题回顾'}}">
+  <view class="res-review-bar">
+    <view class="res-filters">
+      <view class="res-filter {{resultFilter === 'all' ? 'active' : ''}}" data-filter="all" bindtap="handleResultFilter" aria-role="button" hover-class="chip-flat-hover">全部<text>{{resultFilterCounts.all}}</text></view>
+      <view wx:if="{{objectiveCount}}" class="res-filter {{resultFilter === 'wrong' ? 'active' : ''}}" data-filter="wrong" bindtap="handleResultFilter" aria-role="button" hover-class="chip-flat-hover">错题<text>{{resultFilterCounts.wrong}}</text></view>
+      <view class="res-filter {{resultFilter === 'unanswered' ? 'active' : ''}}" data-filter="unanswered" bindtap="handleResultFilter" aria-role="button" hover-class="chip-flat-hover">{{reviewSummary.pendingLabel}}<text>{{resultFilterCounts.unanswered}}</text></view>
+    </view>
+    <button class="q-button q-button--text res-find" bindtap="toggleReviewSearch" aria-label="{{reviewSearchOpen ? '关闭搜索和更多筛选' : '搜索和更多筛选'}}" hover-class="q-button-hover"><view class="{{reviewSearchOpen ? 'res-close-icon' : 'res-find-icon'}}"></view></button>
+  </view>
+  <block wx:if="{{reviewSearchOpen}}">
+    <input class="res-search" type="text" value="{{resultKeyword}}" placeholder="{{documentCount ? '搜索学习内容' : '搜索题干或选项'}}" placeholder-class="res-search-ph" confirm-type="search" bindinput="handleResultSearch" />
+    <view class="res-more-filters">
+      <view wx:if="{{objectiveCount}}" class="res-filter {{resultFilter === 'correct' ? 'active' : ''}}" data-filter="correct" bindtap="handleResultFilter" aria-role="button" hover-class="chip-flat-hover">正确<text>{{resultFilterCounts.correct}}</text></view>
+      <view wx:if="{{resultFilterCounts.unscored && objectiveCount}}" class="res-filter {{resultFilter === 'unscored' ? 'active' : ''}}" data-filter="unscored" bindtap="handleResultFilter" aria-role="button" hover-class="chip-flat-hover">不计分<text>{{resultFilterCounts.unscored}}</text></view>
+      <view wx:if="{{resultFilterCounts.review || resultFilter === 'review'}}" class="res-filter {{resultFilter === 'review' ? 'active' : ''}}" data-filter="review" bindtap="handleResultFilter" aria-role="button" hover-class="chip-flat-hover">待复习<text>{{resultFilterCounts.review}}</text></view>
+    </view>
+  </block>
+  <scroll-view wx:if="{{reviewNumbers.length}}" class="res-strip" scroll-x enhanced show-scrollbar="{{false}}" scroll-into-view="{{reviewNumberAnchor}}">
+    <view wx:for="{{reviewNumbers}}" wx:key="number" id="review-number-{{index}}" data-index="{{index}}" class="res-number {{index === reviewPageIndex ? 'active' : ''}}" aria-role="button" aria-label="第{{item.number}}题，{{item.status === 'pending' ? reviewSummary.pendingLabel : (item.status === 'correct' ? '答对' : (item.status === 'wrong' ? '答错' : '已完成'))}}{{item.marked ? '，已标记' : ''}}{{index === reviewPageIndex ? '，当前题' : ''}}" bindtap="changeReviewPage" hover-class="chip-flat-hover">
+      <view class="res-state res-{{item.status}}" aria-hidden="true"></view>{{item.number}}<view wx:if="{{item.marked}}" class="res-mark"></view>
+    </view>
+  </scroll-view>
+  <view wx:else class="res-empty">{{resultFilterEmptyText}}</view>
+  <view wx:for="{{filteredResultItems}}" wx:key="id" class="res-item">
+    <view class="res-item-head">
+      <view class="res-question-label">
+        <text class="res-item-number">第 {{item.number}} {{item.isDocument && documentCount === total ? '篇' : '题'}}</text>
+        <text class="res-item-type">{{item.isDocument ? '文档' : item.typeText}}</text>
+      </view>
+      <view class="res-pager">
+        <button class="q-button q-button--text res-prev" disabled="{{!reviewPageIndex}}" data-step="-1" catchtap="changeReviewPage" hover-class="q-button-hover" aria-label="上一题"><view class="res-chevron"></view></button>
+        <text>{{reviewPageIndex + 1}} / {{reviewPageCount}}</text>
+        <button class="q-button q-button--text res-next" disabled="{{reviewPageIndex + 1 >= reviewPageCount}}" data-step="1" catchtap="changeReviewPage" hover-class="q-button-hover" aria-label="下一题"><view class="res-chevron"></view></button>
+      </view>
+    </view>
+    <view wx:if="{{item.contentUpdated}}" class="res-updated">题目已更新<button wx:if="{{item.latestAvailable}}" class="q-button q-button--text" data-id="{{item.id}}" catchtap="handleViewLatest" aria-label="查看新版题目与答案" hover-class="q-button-hover">查看新版</button></view>
+    <view class="pra-material" wx:if="{{item.material}}"><rich-content images text="{{item.material.passage || ''}}" format="{{item.material.contentFormat || 'PLAIN_TEXT'}}" /></view>
+    <question-images wx:if="{{item.material}}" paths="{{item.material.imagePaths || []}}" />
+    <rich-content images class="res-item-stem" text="{{item.stem || ''}}" format="{{item.contentFormat || 'PLAIN_TEXT'}}" blanks="{{item.blankInputs}}" disabled />
+    <text wx:if="{{item.isDocument}}" class="res-item-label">{{item.answered ? '已读' : '未读'}} · 不计分</text>
+    <block wx:else>
+      <question-images paths="{{item.imagePaths || []}}" />
+      <view class="res-option" wx:for="{{item.options}}" wx:for-item="option" wx:key="key">
+        <text class="res-option-letter">{{option.label || option.key}}.</text>
+        <rich-content class="res-option-body" images text="{{option.text || ''}}" format="{{item.contentFormat || 'PLAIN_TEXT'}}" />
+      </view>
+      <view wx:if="{{item.options.length}}" class="res-choice-answers">
+        <view>你的答案<text class="{{item.answered ? (item.isCorrect ? 'res-ok' : 'res-no') : ''}}">{{item.selectedText}}</text></view>
+        <view>正确答案<text class="res-ok">{{item.correctText}}</text></view>
+      </view>
+      <block wx:else>
+        <view class="res-item-line">
+          <text class="res-item-label">你的答案{{item.isShortAnswer ? ' · 不计分' : ''}}</text>
+          <rich-content images class="res-item-value" text="{{item.selectedText || ''}}" code-language="{{(item.presentation === 'CODE_WRITING' ? item.codeLanguage : '') || ''}}" />
+        </view>
+        <view class="res-item-line">
+          <text class="res-item-label">{{item.isShortAnswer ? (item.presentation === 'CODE_WRITING' ? '参考实现' : '参考思路') : '正确答案'}}</text>
+          <rich-content images class="res-item-value" text="{{item.correctText || ''}}" format="{{(item.isShortAnswer ? item.contentFormat : 'PLAIN_TEXT') || 'PLAIN_TEXT'}}" />
+        </view>
+      </block>
+      <view class="res-item-line" wx:if="{{item.scoringPoints.length}}">
+        <text class="res-item-label">参考要点</text>
+        <rich-content images class="res-scoring-point" wx:for="{{item.scoringPoints}}" wx:for-item="point" wx:for-index="pointIndex" wx:key="*this" text="{{(pointIndex + 1) + '. ' + (point || '')}}" format="{{item.contentFormat || 'PLAIN_TEXT'}}" />
+      </view>
+      <view class="res-self-assessment" wx:if="{{item.isShortAnswer && item.answered}}">
+        <text class="res-item-label">这道题掌握了吗？</text>
+        <view class="res-assessment-actions">
+          <button class="q-button q-button--compact res-assessment-option {{item.selfAssessment === 'CORRECT' ? 'q-button--selected' : ''}}" catchtap="assessResult" data-id="{{item.id}}" data-value="CORRECT" hover-class="q-button-hover">已掌握</button>
+          <button class="q-button q-button--compact res-assessment-option {{item.selfAssessment === 'WRONG' ? 'q-button--selected' : ''}}" catchtap="assessResult" data-id="{{item.id}}" data-value="WRONG" hover-class="q-button-hover">还需复习</button>
+        </view>
+      </view>
+      <view class="res-item-line">
+        <text class="res-item-label">解析</text>
+        <rich-content images class="res-item-value" text="{{item.explanation || ''}}" format="{{item.contentFormat || 'PLAIN_TEXT'}}" />
+      </view>
+    </block>
+    <view class="res-question-actions">
+      <button wx:if="{{reviewPageIndex + 1 < reviewPageCount}}" class="q-button q-button--primary res-continue" data-step="1" data-anchor="review-list" catchtap="changeReviewPage" hover-class="q-button-hover">{{documentCount === total ? '下一篇' : '下一题'}}<view class="res-arrow"></view></button>
+      <button class="q-button q-button--text" data-id="{{item.id}}" bindtap="handleOpenQuestionDetail" hover-class="q-button-hover">{{item.isDocument ? '阅读全文' : '查看题目详情'}}</button>
+    </view>
+  </view>
+</view>
+<view class="res-footer">
+  <button class="q-button q-button--text" bindtap="returnBankDetail" hover-class="q-button-hover">返回题库</button>
+  <button class="q-button q-button--text" bindtap="restartPractice" hover-class="q-button-hover">再来一次</button>
+  <button class="q-button q-button--text" bindtap="returnHome" hover-class="q-button-hover">回到首页</button>
+</view>

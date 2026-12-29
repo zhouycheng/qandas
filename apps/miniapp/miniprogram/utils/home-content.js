@@ -11,6 +11,7 @@
  */
 
 const { getDailyQuote } = require('./daily-quotes.js')
+const { homeSkyColors } = require('./design-tokens.js')
 
 const TIP_ACTIONS = {
   BANK: 'bank',
@@ -20,60 +21,40 @@ const TIP_ACTIONS = {
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
-// 相邻时段使用左闭右开区间，23:00 至次日 05:00 显示夜间问候。
+// 同一张表决定本地日历日内的问候、插图和下次切换时间。
 const PERIODS = [
-  { from: 5, to: 11, text: '早上好' },
-  { from: 11, to: 13, text: '中午好' },
-  { from: 13, to: 18, text: '下午好' },
-  { from: 18, to: 23, text: '晚上好' }
+  { until: 5, part: 'dawn', text: '夜深了' },
+  { until: 11, part: 'morning', text: '早上好' },
+  { until: 13, part: 'noon', text: '中午好' },
+  { until: 18, part: 'afternoon', text: '下午好' },
+  { until: 24, part: 'evening', text: '晚上好' }
 ]
-
-/**
- * 封面图时段：早 / 中 / 晚 三张。
- *
- * 边界刻意和 PERIODS 不完全对齐 —— 图只有三张，而问候语有五档。
- * 所以「中午好 + 下午好」共用正午图（11~18），「晚上好 + 夜深了」共用黄昏图（18~次日 5）。
- * 两处都用同一份 hour，别在这里重算一遍时间，否则 18 点整会出现「说晚上好、却显示正午图」。
- */
-const COVER_BY_DAY_PART = {
-  morning: '/assets/home/cover-morning.jpg',
-  noon: '/assets/home/cover-noon.jpg',
-  evening: '/assets/home/cover-evening.jpg'
-}
+const COVER_BY_DAY_PART = {}
+PERIODS.forEach(({ part }) => { COVER_BY_DAY_PART[part] = '/assets/home/cover-' + part + '.jpg' })
 
 function toTimestamp(timestamp) {
   const time = Number(timestamp)
-
   return Number.isFinite(time) && time > 0 ? time : Date.now()
 }
 
-function getGreetingText(timestamp) {
+function getPeriod(timestamp) {
   const hour = new Date(toTimestamp(timestamp)).getHours()
-  const matched = PERIODS.find((period) => hour >= period.from && hour < period.to)
-
-  // 23:00 - 05:00 都不在 PERIODS 里，落到这句
-  return matched ? matched.text : '夜深了'
+  return PERIODS.find(period => hour < period.until)
 }
+
+function nextHomeChange(timestamp) {
+  const time = toTimestamp(timestamp)
+  const boundary = new Date(time)
+  return boundary.setHours(getPeriod(time).until, 0, 0, 0)
+}
+
+function getGreetingText(timestamp) { return getPeriod(timestamp).text }
+function getDayPart(timestamp) { return getPeriod(timestamp).part }
 
 function getDateText(timestamp) {
   const date = new Date(toTimestamp(timestamp))
 
   return `${date.getMonth() + 1} 月 ${date.getDate()} 日 ${WEEKDAYS[date.getDay()]}`
-}
-
-/** 封面时段：05–11 时为早间，11–18 时为午间，其余为晚间。 */
-function getDayPart(timestamp) {
-  const hour = new Date(toTimestamp(timestamp)).getHours()
-
-  if (hour >= 5 && hour < 11) {
-    return 'morning'
-  }
-
-  if (hour >= 11 && hour < 18) {
-    return 'noon'
-  }
-
-  return 'evening'
 }
 
 function getCoverImage(timestamp) {
@@ -119,7 +100,7 @@ function buildHomeTip(summary) {
       text: `错题本里还有 ${pendingWrong} 道题待复习。`,
       detail:
         `你有 ${pendingWrong} 道错题待复习。即时答题确认答错后会立即收录，非即时答题在交卷后收录。\n\n` +
-        '复习答对后，该题会移出待复习列表。主观题可在交卷后自评为“掌握”或“待复习”。' +
+        '答对的题仍会保留，复习完可以按科目清空。主观题只记录自评。' +
         (masteredWrong > 0 ? `已有 ${masteredWrong} 道错题复习后答对。` : ''),
       actionText: '去复习',
       action: TIP_ACTIONS.WRONG_BOOK
@@ -171,17 +152,17 @@ function buildHomeTip(summary) {
  */
 function buildHomeContent(summary, timestamp) {
   const time = toTimestamp(timestamp)
-  const dayPart = getDayPart(time)
+  const { part: dayPart, text: greeting } = getPeriod(time)
 
   return {
-    greeting: getGreetingText(time),
+    greeting,
     dateText: getDateText(time),
-    // 倒计时卡底图跟着时段走：早/中/晚三张，切 tab 回来时 onShow 会重算
     dayPart,
+    skyColor: homeSkyColors[dayPart],
     coverImage: COVER_BY_DAY_PART[dayPart],
     advice: getGreetingAdvice(summary),
     // 每日一句：按当天日期取值，同一天稳定、次日自动更换
-    quote: getDailyQuote(time).text,
+    quote: dayPart === 'dawn' ? '今晚好好休息，明天再继续。' : getDailyQuote(time).text,
     tip: buildHomeTip(summary)
   }
 }
@@ -196,5 +177,6 @@ module.exports = {
   getDateText,
   getDayPart,
   getGreetingAdvice,
-  getGreetingText
+  getGreetingText,
+  nextHomeChange
 }

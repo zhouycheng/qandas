@@ -2,6 +2,8 @@
 
 Read the root `docs/frontend-architecture.md`, `docs/product-rules.md` and `docs/miniapp-page-loading.md` before changing behavior. Human-facing documentation is Chinese; Agent instructions are English.
 
+For visual design, interaction changes or UI reviews, use the project skill [qanda-miniapp-design](../../.agents/skills/qanda-miniapp-design/SKILL.md) and the [mini program visual specification](../../docs/miniapp-visual-design.md). See the skill's visual review guide for WeChat simulator and device checks.
+
 ## Verification
 
 Run from `apps/miniapp`:

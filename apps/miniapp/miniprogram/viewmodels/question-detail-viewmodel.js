@@ -1,6 +1,7 @@
 const practiceRepository = require('../repositories/practice-repository.js');
 const { normalizePreferences } = require('../utils/preferences.js');
 const { blankAnswerText } = require('../utils/fill-blank.js');
+const { choiceOptions } = require('../models/answer-choices.js');
 /**
  * 题目详情。
  *
@@ -29,6 +30,7 @@ function getInitialQuestionDetailData() {
         presentation: 'STANDARD',
         codeLanguage: 'text',
         isShortAnswer: false,
+        isMultiple: false,
         canReveal: false,
         stem: '',
         material: null,
@@ -57,7 +59,7 @@ function getAnswerText(question, keys) {
     return keys
         .map((key) => {
         const option = question.options.find((item) => item.key === key);
-        return question.isJudge && option ? option.text : key;
+        return (question.isJudge || question.type === 'TRUE_FALSE') && option ? option.text : key;
     })
         .join('、');
 }
@@ -118,6 +120,7 @@ class QuestionDetailViewModel {
                 presentation: question.presentation || 'STANDARD',
                 codeLanguage: question.codeLanguage || 'text',
                 isShortAnswer: !!question.isShortAnswer,
+                isMultiple: !!question.isMultiple,
                 blankInputs: question.isFillBlank ? Array.from({ length: question.blankCount }, (_, i) => ({ value: answer && (answer.blanks || [])[i] || '' })) : null,
                 canReveal: reveal,
                 stem: question.stem || '',
@@ -125,13 +128,7 @@ class QuestionDetailViewModel {
                 assetIds: question.assetIds || [],
                 imagePaths: question.imagePaths || [],
                 scoringPoints: reveal ? question.scoringPoints || [] : [],
-                options: (question.options || []).map((option) => ({
-                    key: option.key,
-                    label: option.label || option.key,
-                    text: option.text || '',
-                    isCorrectOption: reveal && question.answerKeys.indexOf(option.key) >= 0,
-                    isSelected: selectedKeys.indexOf(option.key) >= 0
-                })),
+                options: choiceOptions(question, selectedKeys, reveal),
                 hasAnswer: reveal && !!answer,
                 answered: !!answer,
                 isCorrect: answer ? !!answer.isCorrect : false,

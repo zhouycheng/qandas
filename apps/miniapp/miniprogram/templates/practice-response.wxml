@@ -1,23 +1,15 @@
 <block wx:for="{{[answerInputVersion]}}" wx:key="*this">
   <textarea class="pra-answer-input" data-no-swipe="true" adjust-position="{{editLayout}}" bindfocus="onAnswerFocus" bindblur="onAnswerBlur" bindkeyboardheightchange="onKeyboardHeight" wx:if="{{currentQuestion.isShortAnswer && !shouldRevealAnswer}}" value="{{answerText}}" disabled="{{answerLocked || editingLocked}}" maxlength="10000" placeholder="填写你的答案" bindinput="inputAnswerText" />
 </block>
-        <view wx:if="{{!currentQuestion.isShortAnswer}}" class="pra-options {{currentQuestion.isMultiple ? 'pra-multiple' : ''}} {{preferences.optionOutline ? 'pra-options-outlined' : ''}}">
-          <view
-            wx:for="{{currentQuestion.options}}"
-            wx:key="key"
-            class="pra-option {{item.selected ? 'is-selected' : ''}} {{item.isCorrectOption ? 'is-correct' : ''}} {{item.isWrongOption ? 'is-wrong' : ''}}"
-            data-index="{{index}}"
-            bindtap="selectOption"
-            hover-class="pra-option-hover"
-            hover-start-time="0"
-            hover-stay-time="80"
-          >
-            <view class="pra-option-key">
-              <text>{{item.label}}</text>
-              <view wx:if="{{item.isCorrectOption || item.isWrongOption}}" class="pra-option-result" aria-label="{{item.isCorrectOption ? '正确选项' : '选错的选项'}}"></view>
-            </view>
-            <view class="pra-option-text"><rich-content images text="{{(item.text) || ''}}" format="{{(currentQuestion.contentFormat) || 'PLAIN_TEXT'}}" /></view>
-          </view>
-        </view>
+<view wx:if="{{!currentQuestion.isShortAnswer}}" class="pra-options {{currentQuestion.isMultiple ? 'choice-multiple' : ''}} {{preferences.optionOutline ? 'pra-options-outlined' : ''}}">
+  <view wx:for="{{currentQuestion.options}}" wx:key="key" class="pra-option choice-row is-{{item.state}}"
+    data-index="{{index}}" bindtap="selectOption"
+    aria-role="{{currentQuestion.isMultiple ? 'checkbox' : 'radio'}}" aria-checked="{{item.selected}}" aria-disabled="{{answerLocked || editingLocked || editLayout}}"
+    hover-class="{{answerLocked || editingLocked || editLayout ? 'none' : 'pra-option-hover'}}" hover-start-time="0" hover-stay-time="80">
+    <view class="choice-mark" aria-label="{{item.stateLabel}}"></view>
+    <text class="choice-letter">{{item.label}}.</text>
+    <view class="pra-option-text choice-text"><rich-content images text="{{item.text || ''}}" format="{{currentQuestion.contentFormat || 'PLAIN_TEXT'}}" /></view>
+  </view>
+</view>
 
 <include src="./practice-inline-analysis.wxml" />

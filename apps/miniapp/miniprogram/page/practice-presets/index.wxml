@@ -1,6 +1,7 @@
+<import src="../../templates/practice-options.wxml" />
 <view class="secondary-page secondary-page-fill">
   <page-header title="默认答题配置" />
-<preference-sync bind:updated="handlePreferencesUpdated" />
+  <preference-sync bind:updated="handlePreferencesUpdated" />
   <scroll-view class="presets-scroll" scroll-y enhanced show-scrollbar="{{false}}">
     <view class="settings-detail presets-page page-with-bottom-bar">
       <view class="preset-card" wx:for="{{presets}}" wx:key="id">
@@ -19,34 +20,15 @@
   </view>
   <bottom-sheet visible="{{editing}}" title="{{draft.id ? '编辑预设' : '新增预设'}}" fixed-footer bind:close="handleCancel">
     <view class="settings-detail preset-editor">
-      <text class="settings-label">预设名称</text>
-      <input class="settings-input" value="{{draft.name}}" maxlength="30" data-key="name" bindinput="handleInput" placeholder="例如：日常练习" aria-label="预设名称" />
-      <text class="settings-label field-label">答题模式</text>
-      <view class="preset-choices"><button wx:for="{{modeOptions}}" wx:key="value" class="q-button preset-choice {{draft.mode === item.value ? 'selected' : ''}}" data-key="mode" data-value="{{item.value}}" bindtap="handleChoice" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">{{item.label}}</button></view>
-      <block wx:if="{{draft.mode === 'practice'}}">
-        <text class="settings-label field-label">反馈时机</text>
-        <view class="preset-choices">
-          <button class="q-button preset-choice {{draft.feedback === 'IMMEDIATE' ? 'selected' : ''}}" data-key="feedback" data-value="IMMEDIATE" bindtap="handleChoice" aria-pressed="{{draft.feedback === 'IMMEDIATE'}}" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">即时反馈</button>
-          <button class="q-button preset-choice {{draft.feedback === 'AFTER_FINISH' ? 'selected' : ''}}" data-key="feedback" data-value="AFTER_FINISH" bindtap="handleChoice" aria-pressed="{{draft.feedback === 'AFTER_FINISH'}}" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">交卷后反馈</button>
-        </view>
-        <text class="settings-note">{{draft.feedback === 'IMMEDIATE' ? '确认答案后显示对错，可查看答案与解析' : '交卷后统一查看对错、答案与解析'}}</text>
-        <text class="settings-label field-label">出题顺序</text>
-        <view class="preset-choices">
-          <button class="q-button preset-choice {{draft.order === 'order' ? 'selected' : ''}}" data-key="order" data-value="order" bindtap="handleChoice" aria-pressed="{{draft.order === 'order'}}" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">顺序出题</button>
-          <button class="q-button preset-choice {{draft.order === 'random' ? 'selected' : ''}}" data-key="order" data-value="random" bindtap="handleChoice" aria-pressed="{{draft.order === 'random'}}" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">随机出题</button>
-        </view>
-      </block>
-      <text class="settings-label field-label">每次题量</text>
-      <view class="preset-choices"><button class="q-button preset-choice {{draft.count !== 'ALL' ? 'selected' : ''}}" data-key="count" data-value="20" bindtap="handleChoice" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">指定题数</button><button class="q-button preset-choice {{draft.count === 'ALL' ? 'selected' : ''}}" data-key="count" data-value="ALL" bindtap="handleChoice" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">全部</button></view>
-      <input wx:if="{{draft.count !== 'ALL'}}" class="settings-input" type="number" value="{{draft.countInput}}" data-key="countInput" bindinput="handleInput" placeholder="1～1000 题" aria-label="题量" />
-      <view wx:if="{{draft.mode !== 'view'}}">
-        <text class="settings-label field-label">答题时间</text>
-        <view class="preset-choices"><button wx:for="{{durationOptions}}" wx:key="value" class="q-button preset-choice {{!customDuration && draft.duration === item.value ? 'selected' : ''}}" data-value="{{item.value}}" bindtap="handleDuration" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">{{item.label}}</button><button class="q-button preset-choice {{customDuration ? 'selected' : ''}}" data-value="custom" bindtap="handleDuration" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">自定义</button></view>
-        <input wx:if="{{customDuration}}" class="settings-input" type="number" value="{{draft.durationInput}}" data-key="durationInput" bindinput="handleInput" placeholder="1～1440 分钟" aria-label="自定义分钟数" />
-      </view>
+      <text class="config-label">预设名称</text>
+      <input class="settings-input" value="{{draft.name}}" maxlength="30" bindinput="handleInput" placeholder="例如：考前复习" aria-label="预设名称" />
+      <template is="practice-options" data="{{modeOptions, sheetMode: draft.mode, sheetFeedback: draft.feedback, sheetOrder: draft.order}}" />
       <text wx:if="{{error}}" class="preset-error" aria-live="polite">{{error}}</text>
     </view>
-    <view slot="footer" class="preset-editor-actions"><button class="q-button" bindtap="handleCancel" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">取消</button><button class="q-button q-button--primary" bindtap="handleSave" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">保存预设</button></view>
+    <view slot="footer" class="preset-editor-actions">
+      <button class="q-button" bindtap="handleCancel" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">取消</button>
+      <button class="q-button q-button--primary" bindtap="handleSave" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">保存预设</button>
+    </view>
   </bottom-sheet>
   <text wx:if="{{error && !editing}}" class="preset-error preset-list-error" aria-live="polite">{{error}}</text>
 </view>

@@ -1,4 +1,8 @@
-    <page-header subtitle="{{!isCompleted && currentQuestion.isDocument ? currentNumber + '/' + total + ' · ' + (isTimed ? timerText : elapsedText) : ''}}" title="{{isCompleted ? '练习结果' : practiceTitle}}" />
-    <view class="pra-progress" wx:if="{{!isCompleted}}">
-      <view class="pra-progress-fill" style="width: {{progressPercent}}%"></view>
-    </view>
+<page-header subtitle="{{!isCompleted && currentQuestion.isDocument ? currentNumber + '/' + total + ' · ' + (isTimed ? timerText : elapsedText) : ''}}" title="{{isCompleted ? '练习总结' : practiceTitle}}">
+  <button wx:if="{{isCompleted && hasWrongQuestions}}" class="q-button q-button--primary q-button--compact res-redo" bindtap="redoWrongQuestions" hover-class="q-button-hover" aria-label="重练本轮错题，共{{wrongCount}}题">
+    <view class="res-redo-icon" aria-hidden="true"></view>重练<text class="res-redo-long">本轮</text>错题
+  </button>
+</page-header>
+<view class="pra-progress" wx:if="{{!isCompleted}}">
+  <view class="pra-progress-fill" style="width: {{progressPercent}}%"></view>
+</view>

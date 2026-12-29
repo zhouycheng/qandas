@@ -535,7 +535,7 @@ class PracticeSession {
   jumpToQuestion(index) {
     const nextIndex = Number(index)
 
-    if (Number.isNaN(nextIndex) || nextIndex < 0 || nextIndex >= this.state.questions.length) {
+    if (!Number.isInteger(nextIndex) || nextIndex < 0 || nextIndex >= this.state.questions.length) {
       return null
     }
 

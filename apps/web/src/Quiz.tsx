@@ -161,7 +161,7 @@ export function Quiz({session, prefs, settings, onExit, onRecords, practice}:Qui
           <span className="type-tag">{questionNames[q.type]}</span>
           <span className="position">{group && '全卷 '}<strong>{currentIndex+1}</strong> / {items.length}</span>
           <div className="paper-tools">
-            {!review && <button aria-pressed={item.marked} onClick={() => session.mark()} disabled={blocked}><Flag fill={item.marked?'currentColor':'none'}/>{item.marked?'已标记':'标记'}</button>}
+            {!review && <button aria-pressed={item.marked} onClick={() => { clearAdvance(); session.mark() }} disabled={blocked}><Flag fill={item.marked?'currentColor':'none'}/>{item.marked?'已标记':'标记'}</button>}
             <button aria-pressed={marked} disabled={changing} onClick={favorite}><Star fill={marked?'currentColor':'none'}/>{marked?'已收藏':'收藏'}</button>
           </div>
         </header>

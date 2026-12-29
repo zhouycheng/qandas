@@ -1,5 +1,8 @@
 const practiceRepository = require('../repositories/practice-repository.js');
-const { describeAuth, getProviderLabel } = require('../utils/auth-session.js');
+const remote = require('../repositories/remote-data-repository.js');
+const { describeAuth } = require('../utils/auth-session.js');
+const { feedbackEntry } = require('../utils/feedback-entry.js');
+const { selectHomeExam } = require('../utils/exam-countdown.js');
 const { normalizePreferences, describeChoiceLabel } = require('../utils/preferences.js');
 const { DEFAULT_ORDER } = require('../utils/practice-layout.js');
 const { maskEmail } = require('../utils/auth-form.js');
@@ -26,35 +29,48 @@ function createGuestAuthView() {
         displayName: '点击登录',
         avatarUrl: '',
         accountTag: '未登录',
-        college: '',
-        emailMasked: '',
-        subText: '未登录',
-        metaText: '登录后记录正式练习'
+        emailMasked: ''
     };
 }
 function getInitialMyViewData() {
     return {
         auth: createGuestAuthView(),
-        // 学习设置与关于：右侧摘要随偏好 / 提醒设置变化
-        learnRows: [],
-        links: [],
+        exam: { configured: false },
+        learningTools: [],
+        serviceRows: [],
+        links: [
+            { key: 'agreement', title: '用户协议' },
+            { key: 'privacy', title: '隐私政策' }
+        ],
         // 弹层：'' | agreement | privacy
         sheet: '',
         sheetTitle: '',
         sheetBody: ''
     };
 }
+function describeLayout(preferences) {
+    if (preferences.layoutMode === 'custom') {
+        const stem = preferences.practiceStemPercent;
+        return '分屏 ' + stem + '/' + (100 - stem);
+    }
+    return preferences.moduleOrder.join() === DEFAULT_ORDER.join() ? '顺序模式' : '已调整顺序';
+}
 class MyViewModel {
     constructor(options) {
         const normalizedOptions = options || {};
         this.repository = normalizedOptions.repository || practiceRepository;
         this.storage = normalizedOptions.storage || createNullStorage();
+        this.now = normalizedOptions.now || Date.now;
     }
     refreshRemote(options) {
-        return Promise.all([this.repository.refreshRemote(this.storage, 'profile', options), require('../repositories/remote-data-repository.js').refreshFeedbackSummary(this.storage)]).then(() => ({ data: Object.assign(this.projectRemote(), { profileError: '' }) })).catch((error) => ({ data: { profileError: error.message }, command: { type: 'toast', title: error.message } }));
+        return Promise.all([
+            this.repository.refreshRemote(this.storage, 'profile', options),
+            remote.refreshFeedbackSummary(this.storage)
+        ]).then(() => ({ data: Object.assign(this.projectRemote(), { profileError: '' }) }))
+            .catch((error) => ({ data: { profileError: error.message }, command: { type: 'toast', title: error.message } }));
     }
     projectRemote() {
-        require('../repositories/remote-data-repository.js').getProfile(this.storage);
+        remote.getProfile(this.storage);
         const data = this.load().data;
         delete data.sheet;
         delete data.sheetTitle;
@@ -67,33 +83,28 @@ class MyViewModel {
     load() {
         const preferences = normalizePreferences(this.repository.getPreferences(this.storage));
         const auth = this.readAuthView();
-        const summary = require('../repositories/remote-data-repository.js').getFeedbackSummary(this.storage);
-        const rows = [
-            { key: 'practice', title: '答题偏好', value: '文字大小：' + describeChoiceLabel(preferences, 'fontSize') },
-            { key: 'layout', title: '自定义布局', value: preferences.moduleOrder.join() === DEFAULT_ORDER.join() ? '默认布局' : '已自定义' },
-            { key: 'feedback', title: '反馈与处理结果', value: '', unread: auth.loggedIn && summary.questionUnreadCount + summary.courseRequestUnreadCount > 0 },
-            { key: 'countdown', title: '考试倒计时', value: '' },
-            { key: 'about', title: '关于题小搭', value: '' }
+        const summary = remote.getFeedbackSummary(this.storage);
+        const unread = auth.loggedIn && summary.questionUnreadCount + summary.courseRequestUnreadCount > 0;
+        const serviceRows = [
+            { key: 'feedback', title: '反馈与处理结果', unread },
+            { key: 'about', title: '关于题小搭', icon: 'info' }
         ];
         if (auth.loggedIn) {
-            rows.splice(1, 0, { key: 'security', title: '账号与安全', value: '登录与绑定' });
+            serviceRows.unshift({ key: 'security', title: '账号与安全', icon: 'shield' });
         }
         return {
             data: Object.assign(getInitialMyViewData(), {
                 auth,
-                learnRows: rows,
-                links: [
-                    { key: 'agreement', title: '用户协议' },
-                    { key: 'privacy', title: '隐私政策' }
-                ]
+                exam: selectHomeExam(preferences.examCountdowns, this.now()),
+                learningTools: [
+                    { key: 'practice', title: '答题偏好', value: describeChoiceLabel(preferences, 'fontSize') + '字号', iconUrl: '/assets/my/practice.svg' },
+                    { key: 'layout', title: '自定义布局', value: describeLayout(preferences), iconUrl: '/assets/my/layout.svg' }
+                ],
+                serviceRows
             })
         };
     }
-    /**
-     * 资料头视图。
-     * 未登录：第二行给账号状态（未登录），第三行给引导；
-     * 已登录：第二行学院（没填就退到身份来源），第三行脱敏邮箱。
-     */
+    /** 没有昵称时，避免将身份模块回退的完整邮箱显示在标题中。 */
     readAuthView() {
         try {
             const auth = this.repository.getAuth(this.storage);
@@ -103,13 +114,10 @@ class MyViewModel {
             }
             return {
                 loggedIn: true,
-                displayName: view.displayName,
+                displayName: view.displayName === view.email ? '题小搭用户' : view.displayName,
                 avatarUrl: view.avatarUrl,
                 accountTag: view.accountTag,
-
-                emailMasked: maskEmail(view.email),
-                subText: getProviderLabel(view.provider) || view.accountTag,
-                metaText: maskEmail(view.email) || '未绑定邮箱'
+                emailMasked: maskEmail(view.email)
             };
         }
         catch (error) {
@@ -119,7 +127,7 @@ class MyViewModel {
     /** 行点击：账号 / 学习设置 / 关于 / 协议，退出登录由页面加确认弹窗后调 logout() */
     tapRow(key) {
         if (key === 'feedback')
-            return require('../utils/feedback-entry.js').feedbackEntry(this.storage);
+            return feedbackEntry(this.storage);
         if (key === 'account' || key === 'profile') {
             const auth = this.readAuthView();
             return {
@@ -153,7 +161,9 @@ class MyViewModel {
                 }
             };
         }
-        if (key === 'countdown') return { command: { type: 'navigate', url: '/page/exam-countdown/index' } };
+        if (key === 'countdown' || key === 'add-countdown') {
+            return { command: { type: 'navigate', url: '/page/exam-countdown/index' + (key === 'add-countdown' ? '?add=1' : '') } };
+        }
         if (key === 'about') {
             return { command: { type: 'navigate', url: '/page/about/index' } };
         }

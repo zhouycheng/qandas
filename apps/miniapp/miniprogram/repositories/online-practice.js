@@ -7,6 +7,7 @@ const assets = require('./question-assets.js')
 const { getPreferences } = require('./preference-repository.js')
 const { normalizePracticeOptions } = require('../utils/preferences.js')
 const vault = require('./answer-vault.js')
+const { isQuotaError, quotaError } = require('./practice-storage.js')
 const client = require('../models/client-result.js')
 let runtime = null
 
@@ -64,7 +65,7 @@ class OnlinePractice {
     return snapshot
   }
   put(id, value) {
-    assets.reuseResultImages(value); this.storage.set(this.key(id), vault.strip(value))
+    assets.reuseResultImages(value); this.storePractice(this.key(id), vault.strip(value), id)
     vault.publish(value)
     this.rememberSummary(value)
   }
@@ -75,7 +76,7 @@ class OnlinePractice {
   }
   deviceId() {
     let id = this.storage.get('qandaDeviceId')
-    if (!id) { id = http.uuid(); this.storage.set('qandaDeviceId', id) }
+    if (!id) { id = http.uuid(); this.storePractice('qandaDeviceId', id) }
     return id
   }
   async call(method, path, body, options) {
@@ -125,7 +126,6 @@ class OnlinePractice {
       if (!key.startsWith(prefix) || !key.endsWith(':detached')) continue
       const id = key.slice(prefix.length, -':detached'.length)
       const saved = this.storage.get(key)
-      this.storage.remove(key)
       if (!saved || !saved.snapshot) continue
       touched = true
       if (!this.storage.get(`${prefix}${id}`)) {
@@ -139,6 +139,8 @@ class OnlinePractice {
         const index = this.storage.get(indexKey) || []
         if (!index.includes(id)) this.storage.set(indexKey, index.concat(id))
       }
+      // 恢复写入中断时，保留完整归档供下一次恢复。
+      this.storage.remove(key)
     }
     return touched
   }
@@ -167,7 +169,7 @@ class OnlinePractice {
         }
         remote.result = await this.required('GET', `/practice/sessions/${id}/result`)
         remote.items = remote.result.items; remote.cloudConfirmed = true
-        return this.remember(await vault.seal(this.storage, await assets.completeSnapshot(this.storage, remote)), options)
+        return this.remember(await this.sealSnapshot(await assets.completeSnapshot(this.storage, remote), cached), options)
       } catch (error) { if (!error.statusCode || [408, 429].includes(error.statusCode) || error.statusCode >= 500) return cached; throw error }
     }
     let state
@@ -226,7 +228,7 @@ class OnlinePractice {
     }
     remote.result = await this.required('GET', `/practice/sessions/${id}/result`)
     remote.items = remote.result.items; remote.cloudConfirmed = true
-    return this.remember(await vault.seal(this.storage, await assets.completeSnapshot(this.storage, remote)), options)
+    return this.remember(await this.sealSnapshot(await assets.completeSnapshot(this.storage, remote), cached), options)
   }
   async fetchWriterSnapshot(id, writer) {
     const owner = this.identity().userId
@@ -234,7 +236,7 @@ class OnlinePractice {
     const remote = await this.required('GET', `/practice/sessions/${id}/snapshot?deviceId=${this.deviceId()}`, null, { headers: { 'X-Practice-Writer': writer.writerToken } })
     const complete = await assets.completeSnapshot(this.storage, remote)
     if (this.identity().userId !== owner) throw new Error('账号已切换，请重新打开练习')
-    const snapshot = await vault.seal(this.storage, complete)
+    const snapshot = await this.sealSnapshot(complete, cached)
     if (cached && cached.writer && cached.writer.epoch === writer.epoch) snapshot.route = cached.route
     if (this.identity().userId !== owner) throw new Error('账号已切换，请重新打开练习')
     const latest = this.get(id)
@@ -334,6 +336,7 @@ class OnlinePractice {
     const storageKey = `qandaOnlineCreate:${userId}`
     let intents = this.storage.get(storageKey) || []
     let intent = intents.find(value => value.routeKey === routeKey)
+    const retry = !!intent
     if (!intent) {
       const bankId = options.bankId
       if (!bankId) throw new Error('请选择一个题库开始练习')
@@ -355,7 +358,7 @@ class OnlinePractice {
       if (preview) { scope.questionIds = preview.selectedQuestionIds; scope.count = preview.selectedCount; scope.order = 'SEQUENTIAL' }
       intent = { routeKey, route: Object.assign({}, options, normalizePracticeOptions(null, getPreferences(this.storage))), key: http.uuid(), title: options.title || (bankIds.length > 1 ? `${bankIds.length} 个题库联合练习` : bank.name), body: { scope, expectedContentVersions: preview && preview.contentVersions || {}, expectedContentVersion: preview ? preview.contentVersion : bank.contentVersion, feedback: feedbackForMode(options), mode: options.mode || 'practice', timeLimitSeconds: timeLimitSeconds(options), deviceId: this.deviceId(), } }
       intents = this.storage.get(storageKey) || []
-      this.storage.set(storageKey, intents.concat(intent))
+      this.storePractice(storageKey, intents.concat(intent))
     }
     const response = await this.call('POST', '/practice/sessions', intent.body, { idempotencyKey: intent.key })
     if (!response.ok) {
@@ -368,12 +371,42 @@ class OnlinePractice {
       throw Object.assign(new Error(response.reason || '创建练习失败，请联网后重试'), { statusCode: response.statusCode, code: response.code })
     }
     const snapshot = response.data
-    snapshot.title = intent.title
-    const sealed = await vault.seal(this.storage, await assets.completeSnapshot(this.storage, snapshot))
     let created
-    try { created = this.remember(sealed, intent.route) } catch (error) { vault.discard(sealed, this.storage); throw error }
+    // 上次可能已保存快照，只是未能清掉创建凭据。重放的空卷不能覆盖此后已保存的作答。
+    if (retry && this.get(snapshot.id)) {
+      created = await this.prepare({ sessionId: snapshot.id })
+    } else {
+      snapshot.title = intent.title
+      const complete = await assets.completeSnapshot(this.storage, snapshot)
+      if (this.identity().userId !== userId) throw new Error('账号已切换，请重新打开练习')
+      const sealed = await this.sealSnapshot(complete)
+      created = this.remember(sealed, intent.route)
+    }
     this.storage.set(storageKey, (this.storage.get(storageKey) || []).filter(value => value.key !== intent.key))
     return created
+  }
+  async sealSnapshot(snapshot, previous) {
+    const user = this.identity().userId
+    const reclaim = fits => {
+      if (this.identity().userId !== user) throw new Error('账号已切换，请重新打开练习')
+      return this.pruneCompleted({ fits, exclude: snapshot.id })
+    }
+    return vault.seal(this.storage, snapshot, user, { previous, reclaim })
+  }
+  storePractice(key, value, exclude) {
+    // 缓存完全用尽时，创建凭据可能先于加密快照写入失败。
+    let checked = false
+    while (true) {
+      try { return this.storage.set(key, value) }
+      catch (error) {
+        if (!isQuotaError(error)) throw error
+        if (!checked) {
+          checked = true
+          if (vault.collect(this.storage)) continue
+        }
+        if (!this.pruneCompleted({ fits: () => true, exclude })) throw quotaError()
+      }
+    }
   }
   trackCompleted(id) {
     const key = `qandaOnlineCompleted:${this.identity().userId}`
@@ -381,19 +414,27 @@ class OnlinePractice {
     this.storage.set(key, [id].concat(previous.filter((value) => value !== id)))
     this.pruneCompleted()
   }
-  pruneCompleted() {
+  pruneCompleted(pressure) {
     const key = `qandaOnlineCompleted:${this.identity().userId}`
     const completed = this.storage.get(key) || []
-    const retained = []
-    for (const id of completed) {
-      if (retained.length < 5) { retained.push(id); continue }
+    const removed = new Set()
+    // 通常保留最近五份。空间紧张时优先回收最早的云端副本，保留当前练习和历史摘要。
+    const candidates = pressure ? completed.slice().reverse() : completed.slice(5)
+    for (const id of candidates) {
+      if (id === this.activeId || pressure && (id === pressure.exclude || id === this.storage.get(`qandaOnlineLast:${this.userId}`))) continue
       const snapshot = this.get(id)
-      if (snapshot && (!snapshot.cloudConfirmed || snapshot.status !== 'SUBMITTED' || !(snapshot.result || snapshot.localResult) || Object.keys(snapshot.assessmentCommands || {}).length || this.finishing[`${this.userId}:${id}`] || this.assessing[`${this.userId}:${id}`])) { retained.push(id); continue }
-      if (!this.queue.removeConfirmed(id)) { retained.push(id); continue }
+      if (snapshot && (!snapshot.cloudConfirmed || snapshot.status !== 'SUBMITTED' || !(snapshot.result || snapshot.localResult) || Object.keys(snapshot.assessmentCommands || {}).length || this.finishing[`${this.userId}:${id}`] || this.assessing[`${this.userId}:${id}`])) continue
+      if (!this.queue.removeConfirmed(id)) continue
       this.storage.remove(this.key(id))
+      removed.add(id)
+      if (pressure) {
+        vault.collect(this.storage)
+        if (pressure.fits()) break
+      }
     }
-    this.storage.set(key, retained)
-    vault.collect(this.storage)
+    if (removed.size) this.storage.set(key, completed.filter(id => !removed.has(id)))
+    if (!pressure) vault.collect(this.storage)
+    return removed.size
   }
   snapshotRoute(snapshot) {
     const config = snapshot.configuration
@@ -406,16 +447,23 @@ class OnlinePractice {
       duration: config.timeLimitSeconds ? String(config.timeLimitSeconds / 60) : '',
       count: config.count,
       selectionKind: config.selectionKind,
+      ...(['WRONG', 'FAVORITE'].includes(config.selectionKind) && config.questionIds && config.questionIds.length === 1 ? { ids: config.questionIds[0] } : {}),
       collectionChip: config.collectionChip || 'all'
     }
   }
   remember(snapshot, options) {
-    const previous = this.get(snapshot.id)
-    snapshot.title = snapshot.title || previous && previous.title || ((snapshot.configuration && snapshot.configuration.questionBankIds || []).length > 1 ? `${snapshot.configuration.questionBankIds.length} 个题库联合练习` : '')
-    snapshot.route = Object.assign({}, this.snapshotRoute(snapshot), previous && previous.route || {}, snapshot.route || {}, options || {})
-    Object.assign(snapshot.route, normalizePracticeOptions(snapshot.route, getPreferences(this.storage)))
-    snapshot.formatVersion = 1
-    this.put(snapshot.id, snapshot)
+    try {
+      const previous = this.get(snapshot.id)
+      snapshot.title = snapshot.title || previous && previous.title || ((snapshot.configuration && snapshot.configuration.questionBankIds || []).length > 1 ? `${snapshot.configuration.questionBankIds.length} 个题库联合练习` : '')
+      snapshot.route = Object.assign({}, this.snapshotRoute(snapshot), previous && previous.route || {}, snapshot.route || {}, options || {})
+      Object.assign(snapshot.route, normalizePracticeOptions(snapshot.route, getPreferences(this.storage)))
+      snapshot.formatVersion = 1
+      this.put(snapshot.id, snapshot)
+    } catch (error) {
+      // 创建、接续、回看都在普通快照成功落盘后发布加密引用。
+      vault.discard(snapshot, this.storage)
+      throw error
+    }
     this.storage.set(`qandaOnlineLast:${this.userId}`, snapshot.id)
     if (snapshot.status === 'SUBMITTED' && snapshot.result) this.trackCompleted(snapshot.id)
     else this.pruneCompleted()

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 const { PracticeSession } = require('../miniprogram/models/practice-session.js')
 const { PracticeViewModel } = require('../miniprogram/viewmodels/practice-viewmodel.js')
 const { mapQuestion } = require('../miniprogram/repositories/online-practice.js')
@@ -172,7 +173,56 @@ const mixedSession = session(['TRUE_FALSE', 'SINGLE_CHOICE', 'FILL_BLANK', 'MULT
 mixedSession.state.questions[5].material = { id: 'passage' }
 const groups = require('../miniprogram/templates/answer-card.wxs').groups
 for (const data of [mixedSession.openQuestionOverview().data, mixedSession.forceSubmit().data]) {
-  assert.deepEqual(groups(data.overviewItems).map(group => [group.label, group.items.map(item => item.index)]), [
-    ['单选题', [1, 6]], ['多选题', [3]], ['填空题', [2]], ['判断题', [0]], ['阅读题', [5]], ['简答题', [4]]
-  ])
+  assert.deepEqual(groups(data.overviewItems), [{ label: '', items: data.overviewItems }])
+  assert.deepEqual(data.overviewItems.map(item => item.group), ['判断题', '单选题', '填空题', '多选题', '简答题', '阅读题', '单选题'])
 }
+assert.deepEqual(groups([]), [])
+const contiguous = session(['TRUE_FALSE', 'TRUE_FALSE', 'SINGLE_CHOICE', 'FILL_BLANK'])
+assert.deepEqual(groups(contiguous.openQuestionOverview().data.overviewItems).map(g => [g.label, g.items.map(i => i.number)]),
+  [['判断题', [1, 2]], ['单选题', [3]], ['填空题', [4]]])
+assert.deepEqual(groups([{ group: '新题型', number: 1 }])[0].items.map(i => i.number), [1])
+assert.deepEqual(groups([{ number: 1 }]), [{ label: '', items: [{ number: 1 }] }])
+
+const sheet = '../miniprogram/components/question-overview-sheet/index'
+const markup = fs.readFileSync(require.resolve(sheet + '.wxml'), 'utf8')
+const styles = fs.readFileSync(require.resolve(sheet + '.wxss'), 'utf8')
+assert.match(markup, /<view class="mask"[^>]*catchtap="handleCloseTap"[^>]*catchtouchmove="noop"/)
+assert.doesNotMatch(markup, /<(?:view|scroll-view) class="(?:portal-theme overview|panel|grid-scroll)"[^>]*catchtouchmove/, '题号滚动手势不能被拦截')
+assert.match(markup, /<button[^>]*aria-label="关闭答题卡"[^>]*bindtap="handleCloseTap"/)
+assert.equal(markup.match(/<button\b/g).length, 1, '答题卡只保留右上角关闭按钮')
+assert.match(markup, /<scroll-view class="grid-scroll"[^>]*scroll-y[^>]*>[\s\S]*bindtap="handleItemTap"[\s\S]*<\/scroll-view>/)
+assert.match(styles, /\.panel\s*\{[^}]*grid-template-rows:[^;]*minmax\(0,\s*1fr\)/, '给题号区分配标题和图例以外的剩余高度')
+assert.match(styles, /\.grid-scroll\s*\{[^}]*\bheight:\s*100%/, '原生滚动区需要明确高度')
+
+let methods
+const previousComponent = global.Component
+try {
+  global.Component = definition => { methods = definition.methods }
+  require('../miniprogram/components/question-overview-sheet/index.js')
+} finally {
+  if (previousComponent === undefined) delete global.Component
+  else global.Component = previousComponent
+}
+const overview = session(['MULTIPLE_CHOICE', 'SINGLE_CHOICE'])
+const card = {
+  ...methods,
+  triggerEvent(name, detail) {
+    if (name === 'close') return overview.closeQuestionOverview()
+    assert.equal(name, 'jump')
+    return overview.jumpToQuestion(detail.index)
+  }
+}
+overview.selectOption(0)
+overview.openQuestionOverview()
+card.handleCloseTap()
+assert.equal(overview.state.showQuestionOverview, false)
+assert.equal(overview.state.currentIndex, 0)
+assert.equal(overview.state.showSubmitModal, false)
+overview.openQuestionOverview()
+card.handleItemTap({ currentTarget: { dataset: { index: '1' } } })
+assert.equal(overview.state.showQuestionOverview, false)
+assert.equal(overview.state.currentIndex, 1)
+assert.equal(overview.state.showSubmitModal, false)
+assert.deepEqual(overview.state.answers[0].selectedKeys, ['A'])
+assert.equal(overview.state.answers[0].confirmed, false)
+assert.equal(overview.goNext().data.showSubmitModal, true, '从末题主按钮进入交卷确认')

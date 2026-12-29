@@ -57,6 +57,8 @@ for (const feedback of ['IMMEDIATE', 'AFTER_FINISH']) {
   session.selectOption(0); session.selectOption(1)
   assert.equal(session.getViewData().primaryActionDisabled, false)
   assert.equal(session.getViewData().shouldRevealAnswer, false)
+  assert.deepEqual(session.getViewData().currentQuestion.options.map(o => o.state), ['selected', 'selected'])
+  assert.deepEqual(session.getViewData().currentQuestion.choiceBreakdown, [])
   assert.equal(session.getViewData().currentSelectedAnswerText, '')
   if (feedback === 'IMMEDIATE') {
     session.goNext()
@@ -64,6 +66,8 @@ for (const feedback of ['IMMEDIATE', 'AFTER_FINISH']) {
     assert.equal(data.primaryActionText, '交卷')
     assert.equal(data.shouldRevealAnswer, true, '旧自动解析偏好不影响揭晓')
     assert.equal(data.currentSelectedAnswerText, 'A、B')
+    assert.deepEqual(data.currentQuestion.options.map(o => o.state), ['correct', 'correct'])
+    assert.deepEqual(data.currentQuestion.choiceBreakdown, [])
     assert.equal(data.currentExplanation, 'revealed-only-after-confirm')
   } else {
     assert(!JSON.stringify(session.getViewData()).includes('revealed-only-after-confirm'))
@@ -73,6 +77,46 @@ for (const feedback of ['IMMEDIATE', 'AFTER_FINISH']) {
     assert.equal(session.getViewData().isCompleted, true, '统一反馈在末题确认全部草稿后交卷')
   }
 }
+
+// 单选答错时标出正确答案。只有实际作答的多选题才区分选对、错选和漏选。
+const example = { id: 'choices', type: 'MULTIPLE_CHOICE', stem: '选择正确的项', options: ['A', 'B', 'C', 'D', 'E'].map(key => ({ key, content: key })) }
+function choiceSession(type, answer, mode = 'order', feedback = 'IMMEDIATE') {
+  const question = mapQuestion({ itemId: 'choices', question: { ...example, type } }, answer)
+  const session = new PracticeSession({ quiz: { bankId: 'b', questions: [question] }, mode, feedback })
+  session.reset()
+  return session
+}
+const states = session => session.getViewData().currentQuestion.options.map(o => o.state)
+const singleChoice = choiceSession('SINGLE_CHOICE', { correctAnswer: ['A'] })
+singleChoice.selectOption(1)
+assert.deepEqual(states(singleChoice), ['correct', 'wrong', 'idle', 'idle', 'idle'])
+assert.deepEqual(singleChoice.getViewData().currentQuestion.choiceBreakdown, [])
+const trueFalse = choiceSession('TRUE_FALSE', { correctValue: false })
+trueFalse.selectOption(0)
+assert.deepEqual(states(trueFalse), ['wrong', 'correct'])
+assert.deepEqual(trueFalse.getViewData().currentQuestion.options.map(o => o.label), ['A', 'B'])
+const answer = { correctAnswer: ['A', 'B', 'D'] }
+const mixed = choiceSession('MULTIPLE_CHOICE', answer)
+for (const i of [2, 0, 1, 3, 3]) mixed.selectOption(i)
+assert.deepEqual(states(mixed), ['selected', 'selected', 'selected', 'idle', 'idle'])
+mixed.goNext()
+assert.deepEqual(states(mixed), ['correct', 'correct', 'wrong', 'missed', 'idle'])
+assert.deepEqual(mixed.getViewData().currentQuestion.choiceBreakdown, [
+  { state: 'correct', label: '选对', keys: 'A、B' },
+  { state: 'wrong', label: '错选', keys: 'C' },
+  { state: 'missed', label: '漏选', keys: 'D' }
+])
+mixed.reset()
+assert.deepEqual(states(mixed), ['idle', 'idle', 'idle', 'idle', 'idle'])
+assert.deepEqual(mixed.getViewData().currentQuestion.choiceBreakdown, [])
+const memorizing = choiceSession('MULTIPLE_CHOICE', answer, 'view')
+assert.deepEqual(states(memorizing), ['correct', 'correct', 'idle', 'correct', 'idle'])
+assert.deepEqual(memorizing.getViewData().currentQuestion.choiceBreakdown, [])
+const deferred = choiceSession('MULTIPLE_CHOICE', answer, 'order', 'AFTER_FINISH')
+deferred.selectOption(0); deferred.selectOption(2)
+assert.deepEqual(states(deferred), ['selected', 'idle', 'selected', 'idle', 'idle'])
+assert.deepEqual(deferred.getViewData().currentQuestion.choiceBreakdown, [])
+assert(!deferred.getViewData().currentQuestion.options.some(o => o.isCorrectOption || o.isWrongOption))
 
 for (const action of ['save', 'confirm']) {
   const model = new PracticeSession({ quiz: { bankId: 'b', questions: [multi, { ...multi, id: 'next' }] }, mode: 'practice', preferences: { swipeDraftAction: action } })

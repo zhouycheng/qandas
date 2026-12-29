@@ -1,17 +1,4 @@
-/**
- * 首页（原型 552:1410）结构与交互 —— Node 自检脚本。
- * 运行：node apps/miniapp/tests/home-prototype.check.js
- *
- * 为什么单独成脚本：
- *   home-dashboard.check.js 只验 ViewModel 的统计口径，data-card / metric-grid 那套旧卡片
- *   被原型替换后它依然全绿 —— 它不读 WXML。这里直接对着页面源码断言结构，
- *   防止「改了 ViewModel 忘了改页面」或「改了页面又退回旧结构」。
- *
- * 三块内容：
- *   1. 页面结构：蓝头 / 搜索 / 圆钮 / 倒计时卡 / 四宫格 / 两个弹层
- *   2. 交互接线：bindtap 与 index.js 的处理函数一一对应，参数通过 data-* 传递
- *   3. 倒计时与搜索的纯计算：日期边界、打分排序、空态
- */
+/** 首页结构、事件绑定、时段封面、考试倒计时与搜索检查。 */
 const fs = require('fs')
 const path = require('path')
 
@@ -91,7 +78,6 @@ function checkStructure() {
   assert('结构 - 品牌区显示题小搭', /class="hero-brand"[^>]*>题小搭</.test(homeWxml))
   assert('结构 - 头部含搜索框', homeWxml.indexOf('class="search-box"') >= 0)
   assert('结构 - 搜索框为真实 input', /<input[\s\S]{0,400}?class="search-input"/.test(homeWxml))
-  // 右上角小喇叭是「公告」入口，不是每日一句——每日一句已挪进蓝色倒计时卡
   assert('结构 - 头部展示公告入口', homeWxml.indexOf('class="hero-notice-btn"') >= 0)
   assert('结构 - 公告入口绑定公告处理函数', homeWxml.indexOf('handleAnnouncementTap') >= 0)
   assert('结构 - 不再有「每日一句」圆钮', homeWxml.indexOf('hero-quote-btn') < 0)
@@ -107,11 +93,29 @@ function checkStructure() {
   assert('结构 - 天数独立成块（字号要放大）', homeWxml.indexOf('class="exam-days"') >= 0)
   assert('结构 - 今天考试使用独立状态字号',
     homeWxml.indexOf('exam-status-today') >= 0 && /\.exam-status-today\s*\{[^}]*font-size:\s*var\(--font-title\)/.test(homeWxss))
-  assert('结构 - 进群卡片位于答题卡片下方', homeWxml.indexOf('<community-group id="home-community"') > homeWxml.indexOf('class="home-create"'))
+  const scene = homeWxml.slice(homeWxml.indexOf('class="exam-scene"'), homeWxml.indexOf('class="sheet"'))
+  assert('结构 - 首页唯一的入群气泡常驻在插画内，点击进入群码页',
+    (homeWxml.match(/id="home-community"/g) || []).length === 1 &&
+    /<community-group id="home-community"[^>]*bubble="\{\{true\}\}"[^>]*bind:invite="handleCommunityTap"/.test(scene) &&
+    !homeWxml.includes('home-row') && homeJs.includes("navigation.navigateTo('/page/community-group/index')"))
+  assert('插画 - 五个时段均有双眼动画，凌晨按睡姿睁眼再轻眨',
+    /<view class="owl-eyes" aria-hidden="true">/.test(scene) && scene.includes('owl-left') && scene.includes('owl-right') &&
+    homeWxss.includes('@keyframes owl-blink') && /\.home-dawn \.owl-eye::before\s*\{[^}]*animation: sleepy-blink/.test(homeWxss))
+  assert('插画 - 减少动态效果时保留各自原画',
+    /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.owl-eyes\s*\{\s*display: none/.test(homeWxss))
 
   assert('结构 - 四宫格位于倒计时卡之后', homeWxml.indexOf('class="entry-grid"') > homeWxml.indexOf('class="exam-card"'))
   assert('结构 - 四宫格按 entries 渲染', /wx:for="\{\{entries\}\}"/.test(homeWxml))
   assert('结构 - 未完成练习显示在四宫格下方', /wx:if="\{\{lastPractice\.resumed\}\}" class="home-continue"/.test(homeWxml) && homeWxml.indexOf('class="home-continue"') > homeWxml.indexOf('class="entry-grid"'))
+  const resume = homeWxml.slice(homeWxml.indexOf('class="home-continue"'), homeWxml.indexOf('class="home-create"'))
+  assert('续答 - 标题、题号和主操作分层，保留原有续答事件',
+    resume.includes('lastPractice.description') && resume.includes('lastPractice.title') &&
+    resume.includes('lastPractice.modeText') && resume.includes('lastPractice.elapsedText') &&
+    resume.indexOf('class="resume-title"') < resume.indexOf('class="resume-status"') &&
+    resume.indexOf('class="resume-status"') < resume.indexOf('bindtap="handleContinuePractice"'))
+  assert('续答 - 仅已知上次停留题号时显示位置条',
+    resume.includes('class="resume-track" wx:if="{{lastPractice.currentNumber}}"') &&
+    resume.includes('{{lastPractice.positionPercent}}%') && resume.includes('共 {{lastPractice.questionCount}} 题'))
   assert('结构 - 倒计时卡可进入设置', /class="exam-card"\s+bindtap="handleExamTap"/.test(homeWxml))
   assert('结构 - 四宫格有计数徽标', homeWxml.indexOf('class="entry-badge"') >= 0)
 
@@ -124,30 +128,23 @@ function checkStructure() {
   assert('结构 - 公告复用 bottom-sheet', /<bottom-sheet[\s\S]{0,200}?announcementSheetVisible/.test(homeWxml))
   assert('结构 - 首页直接调用原生路由', !homeWxml.includes('route-loading') && /navigation\.navigateTo/.test(homeJs))
 
-  // 公告必须是居中弹窗：底部升起的形态会被自定义 tabBar 压住（用户截图投诉过）
-  assert('公告 - 用居中的弹窗形态', /announcementSheetVisible[\s\S]{0,200}?placement="center"/.test(homeWxml),
-    '底部升起会被 tabBar 压住')
-  assert('公告 - 列表与正文详情分层展示', homeWxml.includes('selectedAnnouncement') && homeWxml.includes('slot="header-extra"'))
-
-  assert('公告 - 喇叭直接浮于透明页头', !homeWxml.includes('hero-notice-circle') && !homeWxss.includes('.hero-notice-circle'))
-  assert('公告 - 喇叭素材透明且完整显示', /\.hero-notice-icon\s*\{[^}]*position:\s*absolute[^}]*width:\s*108rpx[^}]*height:\s*108rpx/.test(homeWxss) && /hero-notice-btn\s*\{[^}]*overflow:\s*visible/.test(homeWxss))
-  assert('公告 - 使用生成的图片且按公告状态摇动',
-    /<image[^>]*class="hero-notice-icon \{\{hasUnreadAnnouncements && !announcementSheetVisible \? 'hero-notice-icon-active' : ''\}\}"[^>]*src="\/assets\/home\/announcement-megaphone.png"[^>]*mode="aspectFit"/.test(homeWxml))
-  const megaphone = fs.readFileSync(path.join(MINIPROGRAM, 'assets/home/announcement-megaphone.png'))
-  assert('公告 - 图片为带透明通道的小尺寸 PNG',
-    megaphone.toString('hex', 0, 8) === '89504e470d0a1a0a' && megaphone[25] === 6 && megaphone.length < 100000)
-  assert('公告 - 静止状态没有动画', !/\.hero-notice-icon\s*\{[^}]*animation:/.test(homeWxss))
-  assert('公告 - 有公告时循环轻抬招呼', /\.hero-notice-icon-active\s*\{[^}]*animation:\s*notice-call 1\.6s cubic-bezier\(0\.4, 0, 0\.2, 1\) infinite/.test(homeWxss))
-  assert('公告 - 围绕喇叭主体转动', /\.hero-notice-icon\s*\{[^}]*transform-origin:\s*42% 62%/.test(homeWxss))
-  const noticeFrames = homeWxss.match(/@keyframes notice-call\s*\{([\s\S]*?)\n\}/)?.[1] || ''
-  assert('公告 - 循环首尾一致且后半周期停稳', /0%, 45%, 100%\s*\{\s*transform: translateY\(0\) rotate\(0deg\) scale\(1\)/.test(noticeFrames))
-  assert('公告 - 轻抬后递减回弹', ['rotate(-4deg) scale(0.96)', 'translateY(-6rpx) rotate(16deg) scale(1.2)', 'rotate(-16deg) scale(1.14)', 'rotate(8deg) scale(1.07)'].every(frame => noticeFrames.includes(frame)))
-  assert('公告 - 点击反馈保持动画几何', !/\.hero-notice-hover\s*\{[^}]*(transform|animation):/.test(homeWxss))
-  assert('公告 - 点击热区至少 96rpx', /\.hero-notice-btn\s*\{[^}]*width:\s*96rpx[^}]*height:\s*96rpx/.test(homeWxss))
-  assert('公告 - 标签水平居中并固定在喇叭下方', homeWxml.includes('<text class="hero-notice-label">公告</text>') && /\.hero-notice-label\s*\{[^}]*left:\s*50%[^}]*transform:\s*translateX\(-50%\)/.test(homeWxss))
-  assert('公告 - 标签文案始终水平单行', /\.hero-notice-label\s*\{[^}]*white-space:\s*nowrap/.test(homeWxss))
-  assert('公告 - 按压入口时提供轻量反馈', /\.hero-notice-hover\s*\{\s*opacity:\s*0\.82/.test(homeWxss))
-  assert('公告 - 展示公告列表与空态', homeWxml.includes('wx:for="{{announcements}}"') && homeWxml.includes('暂无公告'))
+  const searchBox = homeWxml.slice(homeWxml.indexOf('class="search-box"'), homeWxml.indexOf('</root-portal>'))
+  assert('公告 - 搜索框右端只有一个入口', searchBox.indexOf('class="hero-notice-btn"') > searchBox.indexOf('class="search-input"') &&
+    (homeWxml.match(/class="hero-notice-btn"/g) || []).length === 1 && !homeWxml.includes('home-pinned-title'))
+  assert('公告 - 点击不触发搜索，输入时为清空按钮留位',
+    /wx:if="\{\{!searchVisible\}\}" class="hero-notice-btn" catchtap="handleAnnouncementTap"/.test(searchBox))
+  assert('公告 - 未读时有红点、无障碍名称和闪动提示', searchBox.includes('hasUnreadAnnouncements && !announcementSheetVisible') &&
+    searchBox.includes('unreadAnnouncementCount') && searchBox.includes('class="hero-notice-dot"') &&
+    searchBox.includes('/assets/icons/announcement.svg') && /\.hero-notice-icon-active\s*\{[^}]*animation:\s*notice-blink/.test(homeWxss))
+  assert('公告 - 闪动不移动点击区域', /@keyframes notice-blink\s*\{[^\n]*\n\s*[^\n]*opacity:/.test(homeWxss) &&
+    !/\.hero-notice-(btn|hover|icon)\s*\{[^}]*(transform|animation):/.test(homeWxss))
+  assert('公告 - 可点高度沿用最小热区', /\.hero-notice-btn\s*\{[^}]*height: var\(--touch-min\)/.test(homeWxss))
+  assert('公告 - 新公告正文居中显示，全部公告打开独立页面',
+    /announcementSheetVisible[\s\S]{0,160}?placement="center"/.test(homeWxml) &&
+    homeWxml.includes('selectedAnnouncement') && homeJs.includes('this.viewModel.openAnnouncementList()'))
+  assert('入口 - 两列排列，文字在插图左侧', /\.entry-grid\s*\{[^}]*repeat\(2,/.test(homeWxss) &&
+    homeWxml.indexOf('class="entry-copy"') < homeWxml.indexOf('class="entry-icon '))
+  assert('入口 - 浅底内容区与插画重叠', /\.sheet\s*\{[^}]*margin-top:\s*-\d+rpx/.test(homeWxss))
 
   // 顶部导航栏必须和头部同色，否则会出现用户截图里那条白色带
   const homeJson = JSON.parse(fs.readFileSync(path.join(MINIPROGRAM, 'page/subject-list/index.json'), 'utf8'))
@@ -160,17 +157,15 @@ function checkStructure() {
   assert('顶部 - 系统未返回尺寸时使用有效布局', getInitialHomeHeaderData().homeNavigationBarHeight === 44 && getInitialHomeHeaderData({ statusBarHeight: 44 }, { top: 0, height: 0 }).homeNavigationBarHeight === 44)
   assert('顶部 - 全屏状态保留零高度状态栏', getInitialHomeHeaderData({ statusBarHeight: 0 }, { top: 4, height: 32 }).homeStatusBarHeight === 0)
 
-  assert('顶部 - 导航栏背景改为品牌蓝', String(homeJson.navigationBarBackgroundColor).toLowerCase() === '#2563eb',
-    homeJson.navigationBarBackgroundColor)
-  assert('顶部 - 导航栏文字改为白色', homeJson.navigationBarTextStyle === 'white')
-  assert('顶部 - 下拉刷新背景也是蓝的（否则下拉时闪白）',
-    String(homeJson.backgroundColor).toLowerCase() === '#2563eb')
-  // 头部渐变必须从同一个色开始且是垂直方向，否则和导航栏接缝处有色差
-  assert('顶部 - 头部与导航栏统一品牌色',
-    /\.hero\s*\{[^}]*background:\s*var\(--brand\)/.test(homeWxss))
+  const { homeSkyColors } = require(path.join(MINIPROGRAM, 'utils/design-tokens.js'))
+  assert('顶部 - 初始导航背景和下拉背景一致', homeJson.navigationBarBackgroundColor === homeSkyColors.morning &&
+    homeJson.backgroundColorTop === homeJson.navigationBarBackgroundColor)
+  assert('顶部 - 导航、背景与时段插画同步切换', homeWxml.includes('--sky: {{home.skyColor}}') &&
+    homeJs.includes('backgroundColor: home.skyColor') && homeJs.includes('backgroundColorTop: home.skyColor') &&
+    homeWxss.includes('linear-gradient(180deg, var(--sky)'))
+  assert('顶部 - 品牌图标与时段图标存在', homeWxml.includes('class="hero-logo"') && homeWxml.includes('day-{{home.dayPart}}'))
 
-  // ---------- 蓝色倒计时卡：配图 + 金句 ----------
-  assert('卡片 - 封面图由时段决定（早/中/晚三张）',
+  assert('封面 - 根据当前时段切换插画',
     /<image class="exam-cover" src="\{\{home\.coverImage\}\}"/.test(homeWxml))
   assert('卡片 - 封面图使用 aspectFill（避免拉伸变形）',
     /exam-cover"[\s\S]{0,120}?mode="aspectFill"/.test(homeWxml))
@@ -183,47 +178,23 @@ function checkStructure() {
     homeWxml.indexOf('examName}} 考试还有') < 0,
     '名称常自带「考试」，拼上去会变成「距离 期末考试 考试还有」')
 
-  // ---------- 早 / 中 / 晚三张封面 ----------
-  const { COVER_BY_DAY_PART, getDayPart } = require(path.join(MINIPROGRAM, 'utils/home-content.js'))
-  const dayParts = ['morning', 'noon', 'evening']
-
-  assert('封面 - 三个时段都有映射', dayParts.every((key) => !!COVER_BY_DAY_PART[key]),
-    JSON.stringify(COVER_BY_DAY_PART))
-  assert('封面 - 三张路径互不相同',
-    new Set(dayParts.map((key) => COVER_BY_DAY_PART[key])).size === 3)
-
-  // 时段边界必须首尾相接、不留缝：漏一小时就会落到别的图
-  const hourToPart = (hour) => getDayPart(new Date(2026, 9, 27, hour, 30, 0).getTime())
-
-  assert('封面 - 05~11 点用清晨图', [5, 7, 10].every((h) => hourToPart(h) === 'morning'),
-    [5, 7, 10].map((h) => `${h}→${hourToPart(h)}`).join(' '))
-  assert('封面 - 11~18 点用正午图', [11, 13, 17].every((h) => hourToPart(h) === 'noon'),
-    [11, 13, 17].map((h) => `${h}→${hourToPart(h)}`).join(' '))
-  assert('封面 - 18~次日 5 点用黄昏图', [18, 21, 23, 0, 3, 4].every((h) => hourToPart(h) === 'evening'),
-    [18, 21, 23, 0, 3, 4].map((h) => `${h}→${hourToPart(h)}`).join(' '))
-
-  // 问候语与封面图必须同时段切换，不能「说晚上好、却显示正午图」
-  const { buildHomeContent } = require(path.join(MINIPROGRAM, 'utils/home-content.js'))
-  const contentPairs = [
-    { hour: 7, part: 'morning', greeting: '早上好' },
-    { hour: 12, part: 'noon', greeting: '中午好' },
-    { hour: 15, part: 'noon', greeting: '下午好' },
-    { hour: 20, part: 'evening', greeting: '晚上好' },
-    { hour: 2, part: 'evening', greeting: '夜深了' }
+  const { COVER_BY_DAY_PART, buildHomeContent } = require(path.join(MINIPROGRAM, 'utils/home-content.js'))
+  const periods = [
+    ['dawn', '夜深了', 0, 4], ['morning', '早上好', 5, 10], ['noon', '中午好', 11, 12],
+    ['afternoon', '下午好', 13, 17], ['evening', '晚上好', 18, 23]
   ]
+  const dayParts = periods.map(([key]) => key)
+  assert('封面 - 五个时段的文件各自独立', new Set(dayParts.map(key => COVER_BY_DAY_PART[key])).size === dayParts.length)
+  for (const [part, greeting, start, end] of periods) {
+    for (const hour of [start, end]) {
+      const content = buildHomeContent({}, new Date(2026, 9, 27, hour, 0, 0).getTime())
+      assert(`封面 - ${hour} 点问候语、插画与背景一致`, content.greeting === greeting && content.dayPart === part &&
+        content.skyColor === homeSkyColors[part] && content.coverImage === COVER_BY_DAY_PART[part])
+    }
+  }
 
-  contentPairs.forEach((item) => {
-    const content = buildHomeContent({}, new Date(2026, 9, 27, item.hour, 0, 0).getTime())
-
-    assert(`封面 - ${item.hour} 点问候语与封面同为「${item.part}」`,
-      content.greeting === item.greeting && content.dayPart === item.part,
-      `${content.greeting} / ${content.dayPart}`)
-  })
-
-  // 三张图必须真实存在、体积可控、比例与卡片一致
-  const sheetPadding = homeWxss.match(/\.sheet\s*\{[^}]*padding:\s*(\d+)rpx\s+(\d+)rpx/)
-  const cardHeight = Number((homeWxss.match(/\.exam-card\s*\{[^}]*?height:\s*(\d+)rpx/) || [])[1] || 0)
-  const cardWidth = sheetPadding ? 750 - Number(sheetPadding[2]) * 2 : 0
+  const coverHeight = Number(homeWxss.match(/\.exam-cover, \.exam-veil\s*\{[^}]*height:\s*(\d+)rpx/)?.[1])
+  assert('封面 - 横向铺满，按原图比例显示', coverHeight > 0 && homeWxss.includes('min-height: ' + coverHeight + 'rpx'))
   let coverTotal = 0
 
   dayParts.forEach((key) => {
@@ -238,7 +209,6 @@ function checkStructure() {
     const coverSize = fs.statSync(coverPath).size
     coverTotal += coverSize
 
-    // 主包只剩约 300KB 余量，三张合计必须压住
     assert(`封面 - ${key} 图不超过 90KB`, coverSize <= 90 * 1024, `实际 ${Math.round(coverSize / 1024)}KB`)
 
     // 比例必须和卡片完全一致：不一致时 aspectFill 会裁边，右边缘的时钟会被切掉半个
@@ -246,18 +216,11 @@ function checkStructure() {
 
     assert(`封面 - ${key} 图可读出尺寸`, !!size)
 
-    if (size && cardHeight && cardWidth) {
-      const imageRatio = size.width / size.height
-      const cardRatio = cardWidth / cardHeight
-
-      assert(`封面 - ${key} 图比例与卡片一致（否则 aspectFill 会裁边）`,
-        Math.abs(imageRatio - cardRatio) < 0.02,
-        `图 ${imageRatio.toFixed(3)} vs 卡 ${cardRatio.toFixed(3)}（图片 ${size.width}x${size.height}，卡片 ${cardWidth}x${cardHeight}rpx）`)
+    if (size && coverHeight) {
+      assert(`封面 - ${key} 图比例与通栏一致`, Math.abs(size.width / size.height - 750 / coverHeight) < 0.02)
     }
   })
-
-  // 主包 2MB 上限、当前约 1.8MB：三张写实插画合计必须压在 230KB 内
-  assert('封面 - 三张合计不超过 230KB', coverTotal <= 230 * 1024, `实际 ${Math.round(coverTotal / 1024)}KB`)
+  assert('封面 - 五张合计不超过 230KB', coverTotal <= 230 * 1024, `实际 ${Math.round(coverTotal / 1024)}KB`)
 
   // 旧单张封面必须退场：留着会让人误以为可以改回去
   assert('封面 - 旧的单张 exam-cover.jpg 已移除',

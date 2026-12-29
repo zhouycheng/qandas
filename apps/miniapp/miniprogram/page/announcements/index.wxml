@@ -1,0 +1,58 @@
+<view class="secondary-page announcements">
+  <view class="announcement-header">
+    <page-header title="{{reading ? '公告详情' : '公告'}}" />
+    <view class="notice-filters" wx:if="{{!reading && total}}">
+      <view class="filter {{!unreadOnly ? 'selected' : ''}}" data-filter="all" aria-role="tab" aria-selected="{{!unreadOnly}}"
+        bindtap="handleFilter" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">全部 {{total}}</view>
+      <view class="filter {{unreadOnly ? 'selected' : ''}}" data-filter="unread" aria-role="tab" aria-selected="{{unreadOnly}}"
+        bindtap="handleFilter" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">未读 {{unreadCount}}</view>
+    </view>
+  </view>
+  <view class="settings-detail {{reading ? 'reader' : ''}}">
+    <view class="load-note" wx:if="{{error}}" bindtap="handleRetry" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{error}} · 点击重试</view>
+    <view wx:if="{{loading && !items.length && !articles.length}}" class="loading-skeleton" aria-label="正在读取公告">
+      <view class="skeleton-line skeleton-short"></view><view class="skeleton-line"></view><view class="skeleton-block"></view>
+    </view>
+    <block wx:elif="{{reading}}">
+      <view wx:for="{{articles}}" wx:key="readKey" class="notice-article">
+        <text class="notice-heading" user-select>{{item.title}}</text>
+        <view class="notice-meta">
+          <text class="notice-label" wx:if="{{item.pinned}}">置顶</text>
+          <text>{{item.dateText}}</text>
+        </view>
+        <rich-content class="notice-content" data-key="{{item.readKey}}" bind:contentready="handleContentReady"
+          text="{{item.body || item.summary || ''}}" format="MARKDOWN" />
+        <community-group wx:if="{{item.showCommunityGroup}}" inline="{{true}}" />
+      </view>
+      <view class="notice-empty" wx:if="{{!articles.length && !error}}">这条公告已不可查看</view>
+    </block>
+    <block wx:else>
+      <view class="notice-entry settings-divider" wx:for="{{items}}" wx:key="id" data-id="{{item.id}}"
+        bindtap="handleOpen" aria-role="button" aria-label="{{item.pinned ? '置顶，' : ''}}{{item.unread ? '未读，' : '已读，'}}{{item.title}}，{{item.dateText}}"
+        hover-class="row-hover" hover-start-time="0" hover-stay-time="80">
+        <view class="notice-info">
+          <view class="notice-meta">
+            <text wx:if="{{item.pinned}}" class="notice-label">置顶</text>
+            <text wx:elif="{{item.latest}}" class="notice-label newest">最新</text>
+            <text>{{item.dateText}}</text>
+            <view class="unread" wx:if="{{item.unread}}"><view class="dot"></view>未读</view>
+          </view>
+          <text class="notice-heading">{{item.title}}</text>
+          <text class="notice-summary" wx:if="{{item.summary}}">{{item.summary}}</text>
+        </view>
+        <image class="notice-arrow" src="/assets/icons/arrow-right.svg" aria-hidden="true" />
+      </view>
+      <view wx:if="{{!items.length && !error}}" class="notice-empty">
+        <image src="/assets/icons/announcement.svg" mode="aspectFit" aria-hidden="true" />
+        <text>{{unreadOnly && total ? '公告都读完了' : '暂无公告'}}</text>
+        <button wx:if="{{unreadOnly && total}}" class="q-button q-button--text" data-filter="all" bindtap="handleFilter" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">查看全部公告</button>
+      </view>
+    </block>
+  </view>
+  <view class="reader-bar" wx:if="{{reading && articles.length && count > 1}}">
+    <button class="q-button {{previousId ? '' : 'q-button--disabled'}}" data-direction="previous" disabled="{{!previousId}}" bindtap="handleStep" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">上一篇</button>
+    <text class="position">{{position}} / {{count}}</text>
+    <button class="q-button {{nextId ? 'q-button--primary' : 'q-button--disabled'}}" data-direction="next" disabled="{{!nextId}}" bindtap="handleStep" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">下一篇</button>
+  </view>
+</view>
+<include src="../../templates/refresh-status.wxml" />

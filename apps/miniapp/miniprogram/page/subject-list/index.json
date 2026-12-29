@@ -1,16 +1,15 @@
 {
   "navigationBarTitleText": "",
   "navigationStyle": "custom",
-  "navigationBarBackgroundColor": "#2563EB",
-  "navigationBarTextStyle": "white",
-  "backgroundColor": "#2563EB",
-  "backgroundColorTop": "#2563EB",
-  "backgroundTextStyle": "light",
+  "navigationBarBackgroundColor": "#C3E2FF",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F5F7FA",
+  "backgroundColorTop": "#C3E2FF",
+  "backgroundTextStyle": "dark",
   "enablePullDownRefresh": true,
   "onReachBottomDistance": 150,
   "usingComponents": {
     "bottom-sheet": "/components/bottom-sheet/index",
-    "route-loading": "/components/route-loading/index",
     "rich-content": "/components/rich-content/index",
     "community-group": "/components/community-group/index"
   }

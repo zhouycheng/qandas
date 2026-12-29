@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "入群二维码",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "community-group": "/components/community-group/index"
+  }
+}

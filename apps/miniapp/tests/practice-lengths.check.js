@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const { PracticeSession } = require('../miniprogram/models/practice-session.js')
 const { mapQuestion } = require('../miniprogram/models/practice-snapshot.js')
 const { readingPreview } = require('../miniprogram/utils/rich-content.js')
-const { reviewPages } = require('../miniprogram/models/practice-review.js')
+const { reviewPage } = require('../miniprogram/models/practice-review.js')
 
 const material = { revisionId: 'article', passage: '阅读'.repeat(10000) }
 const options = Array.from({ length: 26 }, (_, i) => ({
@@ -24,7 +24,7 @@ function question(source, i) {
 }
 const questions = [...cases, ...cases.map(q => ({ ...q, material })), { type: 'MARKDOWN', contentFormat: 'MARKDOWN', stem: '# 文档'.padEnd(40000, '文'), explanation: '' }].map(question)
 assert.equal(readingPreview({ contentFormat: 'MARKDOWN', stem: '**Complete** {{1}}.', isFillBlank: true }), 'Complete ____.')
-assert.equal(reviewPages([{ id: 'a', stem: '题目' }, { id: 'b', stem: '题目' }]).length, 1, '日常短题不分页')
+assert.equal(reviewPage([{ id: 'a', stem: '题目' }, { id: 'b', stem: '题目' }], 1).filteredResultItems[0].id, 'b', '短题也逐题回顾')
 
 let definition
 global.Page = value => { definition = value }
@@ -72,22 +72,29 @@ for (const mode of ['order', 'test', 'view']) {
   if (mode === 'view') continue
   const result = session.forceSubmit()
   apply(result)
-  assert.equal(page.data.reviewPageCount > 1, true)
+  assert.equal(page.data.reviewPageCount, questions.length)
+  assert.equal(page.data.overviewItems.length, 0)
   assert.equal(page.data.score, 100)
   const seen = []
   for (let i = 0; i < page.data.reviewPageCount; i++) {
     if (i) page.changeReviewPage({ currentTarget: { dataset: { step: 1 } } })
+    assert.equal(page.data.filteredResultItems.length, 1)
     page.data.filteredResultItems.forEach(row => {
       seen.push(row.id)
-      assert.equal(row.correctText, result.data.resultItems[row.number - 1].correctText)
-      assert(!row.searchText && !row.options)
+      const original = result.data.resultItems[row.number - 1]
+      assert.deepEqual(row.options, original.options)
+      if (row.options && row.options.length) {
+        assert.equal(row.correctText, original.options.filter(o => o.isCorrectOption).map(o => o.label).join('、'))
+        assert.equal(row.selectedText, row.correctText)
+      } else assert.equal(row.correctText, original.correctText)
+      assert(!row.searchText && !row.assetIds)
     })
   }
   assert.deepEqual(seen, questions.map(q => q.id))
   apply(session.setResultKeyword('W'.repeat(12)))
   assert.equal(page.data.reviewPageIndex, 0)
-  assert.equal(session.state.filteredResultItems.length, 4, '分页不影响完整选项搜索')
+  assert.equal(session.state.filteredResultItems.length, 4, '切题不影响完整选项搜索')
   apply(session.setResultFilter('wrong'))
   assert.deepEqual(page.data.filteredResultItems, [])
 }
-console.log('各题型长度、揭晓与分页回顾通过，最大页面更新', largest, '字节')
+console.log('各题型长度、揭晓与逐题回顾通过，最大页面更新', largest, '字节')

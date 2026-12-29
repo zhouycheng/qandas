@@ -1,3 +1,5 @@
+const { motion } = require('../../utils/design-tokens.js')
+
 Component({
   options: { multipleSlots: true },
   properties: {
@@ -55,7 +57,7 @@ Component({
         if (!this.data.visible) {
           this.setData({ rendered: false, closing: false })
         }
-      }, 160)
+      }, motion.exit)
     }
   },
   methods: {

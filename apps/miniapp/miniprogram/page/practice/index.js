@@ -1,4 +1,4 @@
-const { reviewPages, reviewPage } = require('../../models/practice-review.js')
+const { reviewNumbers, reviewSummary, reviewPage } = require('../../models/practice-review.js')
 const { viewPatch } = require('../../models/view-patch.js')
 const { readingPreview } = require('../../utils/rich-content.js')
 const { swipeDirection } = require('../../utils/question-swipe.js')
@@ -32,6 +32,10 @@ Page(withPageLifecycle({
     reviewPageIndex: 0,
     reviewPageCount: 0,
     reviewAnchor: '',
+    reviewNumberAnchor: '',
+    reviewNumbers: [],
+    reviewSearchOpen: false,
+    resultSubmitted: false,
     readingPreview: '',
     readingLayout: false,
     readingOpen: false,
@@ -241,6 +245,7 @@ Page(withPageLifecycle({
   },
 
   onHide() {
+    if (this.data.showQuestionOverview && this.viewModel) this.closeOverview()
     this.rememberReadingMaterial()
     this.cancelReadingDrag()
     this.setData({ readingSuspended: true })
@@ -337,7 +342,8 @@ Page(withPageLifecycle({
 
   onShareAppMessage() {
     const state = this.viewModel && this.viewModel.session && this.viewModel.session.state
-    const question = state && state.questions && state.questions[state.currentIndex]
+    const reviewed = this.data.isCompleted && this.data.filteredResultItems[0]
+    const question = reviewed || (state && state.questions && state.questions[state.currentIndex])
     return { title: '题小搭 公开题目', path: question ? '/page/question-detail/index?id=' + encodeURIComponent(question.id) : '/page/subject-list/index' }
   },
 
@@ -548,12 +554,6 @@ Page(withPageLifecycle({
     this.applyViewModelResult(this.viewModel.goPrev())
   },
 
-  submitPractice() {
-    if (this.data.submitting) return
-    this.clearAutoAdvance()
-    this.applyViewModelResult(this.viewModel.submit(), 'submitting')
-  },
-
   forceSubmit() {
     if (this.data.submitting) return
     this.clearAutoAdvance()
@@ -580,16 +580,6 @@ Page(withPageLifecycle({
 
     this.clearAutoAdvance()
     this.applyViewModelResult(this.viewModel.jumpToQuestion(nextIndex))
-  },
-
-  /** 答题卡里的「确认结束」：先收起弹层，再走正常交卷（未答完会弹二次确认） */
-  handleOverviewSubmit() {
-    if (!this.viewModel) {
-      return
-    }
-
-    this.applyViewModelResult(this.viewModel.closeQuestionOverview())
-    this.submitPractice()
   },
 
   setAnalysisOpen(open) {
@@ -634,24 +624,6 @@ Page(withPageLifecycle({
     }
   },
 
-  /** 答题卡里的「看标记」：直接跳到第一个标记题，没有就提示 */
-  jumpToFirstMarked() {
-    const items = this.data.overviewItems || []
-    const firstMarked = items.filter((item) => item.isMarked)[0]
-
-    if (!firstMarked) {
-      wx.showToast({
-        title: '还没有标记的题目',
-        icon: 'none',
-        duration: 1200
-      })
-      return
-    }
-
-    this.applyViewModelResult(this.viewModel.closeQuestionOverview())
-    this.jumpToQuestion({ detail: { index: firstMarked.index } })
-  },
-
   restartPractice() {
     this.stopTestTimer()
     this.clearAutoAdvance()
@@ -689,27 +661,51 @@ Page(withPageLifecycle({
   },
 
   changeReviewPage(event) {
-    if (!this.data.isCompleted || !this.reviewPages) return
-    const index = this.data.reviewPageIndex + Number(event.currentTarget.dataset.step)
-    this.setData({ ...reviewPage(this.reviewPages, index), reviewAnchor: 'review-list' }, () => {
-      if (!this._pageUnloaded) this.setData({ reviewAnchor: '' })
+    if (!this.data.isCompleted || !this.reviewSource) return
+    const { index, step, anchor } = event.currentTarget.dataset
+    const target = index === undefined ? this.data.reviewPageIndex + Number(step) : Number(index)
+    if (!Number.isInteger(target) || target < 0 || target >= this.reviewSource.length || target === this.data.reviewPageIndex) return
+    const patch = reviewPage(this.reviewSource, target)
+    // 点按已经可见的题号时保持滚动位置，避免题号条自行滑走吞掉下一次点击。
+    if (index !== undefined) patch.reviewNumberAnchor = ''
+    if (anchor) patch.reviewAnchor = anchor
+    this.setData(patch, () => {
+      if (anchor && !this._pageUnloaded) this.setData({ reviewAnchor: '' })
     })
+  },
+
+  toggleReviewSearch() {
+    const open = !this.data.reviewSearchOpen
+    this.setData({ reviewSearchOpen: open })
+    if (!open) {
+      if (this.data.resultKeyword) this.applyViewModelResult(this.viewModel.setResultKeyword(''))
+      if (!['all', 'wrong', 'unanswered'].includes(this.data.resultFilter)) this.applyViewModelResult(this.viewModel.setResultFilter('all'))
+    }
   },
 
   projectReview(patch) {
     delete patch.answers
     delete patch.resultItems
-    if (patch.overviewItems) patch.overviewItems = patch.overviewItems.map(({ selectedKeys, ...item }) => item)
+    if (patch.isCompleted === false) {
+      if (this.data.isCompleted) {
+        this.reviewSource = null
+        Object.assign(patch, reviewPage([], 0), { reviewNumbers: [], reviewSearchOpen: false, resultSubmitted: false })
+      }
+      if (patch.overviewItems) patch.overviewItems = patch.overviewItems.map(({ selectedKeys, ...item }) => item)
+      return
+    }
+    if (!patch.isCompleted && !this.data.isCompleted) return
     if (patch.isCompleted) {
-      Object.assign(patch, { currentQuestion: null, answerText: '', blankInputs: [], currentCorrectAnswerText: '', currentSelectedAnswerText: '', currentExplanation: '' })
+      Object.assign(patch, { overviewItems: [], currentQuestion: null, answerText: '', blankInputs: [], currentCorrectAnswerText: '', currentSelectedAnswerText: '', currentExplanation: '' })
+      if (patch.resultFilterCounts) patch.reviewSummary = reviewSummary({ ...this.data, ...patch })
     }
     if (!patch.filteredResultItems) return
-    const reset = ['sessionId', 'resultFilter', 'resultKeyword'].some(key => patch[key] !== undefined && patch[key] !== this.data[key])
+    const reset = !this.data.isCompleted || ['sessionId', 'resultFilter', 'resultKeyword'].some(key => patch[key] !== undefined && patch[key] !== this.data[key])
     if (this.reviewSource !== patch.filteredResultItems) {
       this.reviewSource = patch.filteredResultItems
-      this.reviewPages = reviewPages(this.reviewSource)
+      patch.reviewNumbers = reviewNumbers(this.reviewSource, patch.markedQuestionIds || this.data.markedQuestionIds)
     }
-    Object.assign(patch, reviewPage(this.reviewPages, reset ? 0 : this.data.reviewPageIndex))
+    Object.assign(patch, reviewPage(this.reviewSource, reset ? 0 : this.data.reviewPageIndex))
   },
 
   applyViewModelResult(result, busyKey) {
@@ -742,6 +738,10 @@ Page(withPageLifecycle({
       }
 
       const sessionChanged = patch.sessionId !== undefined && patch.sessionId !== this.data.sessionId
+      if (sessionChanged && this.stopSaveStatus) {
+        this.stopSaveStatus()
+        this.stopSaveStatus = null
+      }
       const questionChanged = patch.currentIndex !== undefined && (patch.currentIndex !== this.lastQuestionIndex || sessionChanged || (this.data.isCompleted && patch.isCompleted === false))
       if (questionChanged) {
         this.rememberReadingMaterial()
@@ -811,7 +811,7 @@ Page(withPageLifecycle({
       const changes = viewPatch(this.data, patch)
       // 单题的多选答案或填空参考可占 700 KiB 以上，需和千题答题卡分开发送。
       if ((changes.overviewItems || next.isCompleted) && JSON.stringify(changes).length > 300000) {
-        for (const field of ['overviewItems', 'filteredResultItems']) {
+        for (const field of ['overviewItems', 'reviewNumbers', 'filteredResultItems']) {
           const group = {}
           for (const key of Object.keys(changes)) {
             if (key === field || key.startsWith(field + '[')) {

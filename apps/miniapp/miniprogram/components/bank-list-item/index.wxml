@@ -1,14 +1,18 @@
-<view
-  class="portal-theme chapter-row {{bank.isComplete ? 'is-done' : ''}}"
-  bindtap="handleOpenTap"
-  hover-class="chapter-hover"
-  hover-start-time="0"
-  hover-stay-time="80"
->
-  <view class="chapter-body">
-    <text class="chapter-title">{{bank.title}}</text>
-    <text class="chapter-meta">{{bank.metaText}}</text>
+<view class="portal-theme chapter-row">
+  <view class="chapter-open" bindtap="handleOpenTap" aria-role="button" aria-label="{{bank.displayTitle || bank.title}}，{{bank.isComplete ? '已完成，' : ''}}{{bank.metaText}}，{{showConfig ? '直接练习' : '开始模拟考'}}"
+    hover-class="chapter-hover" hover-start-time="0" hover-stay-time="80">
+    <image wx:if="{{bank.wholeBank}}" class="volume" src="/assets/icons/bank-volume.svg" aria-hidden="true" />
+    <view class="chapter-body">
+      <text class="chapter-title" id="title-{{bank.bankId}}-{{bank.chapterId}}">{{bank.displayTitle || bank.title}}</text>
+      <view class="chapter-meta {{bank.isComplete ? 'complete' : ''}}">
+        <text>{{bank.isComplete ? '已完成 · ' : bank.hasProgress ? '已答 ' : ''}}{{bank.metaText}}{{bank.hasProgress ? ' 题' : ''}}</text>
+        <view class="chapter-progress" wx:if="{{bank.hasProgress && !bank.isComplete}}">
+          <view class="progress-fill" style="width: {{bank.progressPercent}}%;"></view>
+        </view>
+      </view>
+    </view>
   </view>
-
-  <button wx:if="{{showConfig}}" class="config-icon" catchtap="handleConfigureTap" aria-label="配置本次答题" hover-class="config-icon-hover" hover-start-time="0" hover-stay-time="80"><image class="config-icon-image" src="/assets/icons/tiaojie.svg" mode="aspectFit" aria-hidden="true" /></button>
+  <button wx:if="{{showConfig}}" class="config-icon" catchtap="handleConfigureTap" aria-label="配置本次答题" aria-describedby="title-{{bank.bankId}}-{{bank.chapterId}}" hover-class="config-icon-hover" hover-start-time="0" hover-stay-time="80">
+    <image class="config-icon-image" src="/assets/icons/bank-tune.svg" mode="aspectFit" aria-hidden="true" />
+  </button>
 </view>

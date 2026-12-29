@@ -1,0 +1,26 @@
+.community-content {
+  padding: 7vh var(--space-lg) calc(var(--space-xl) + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, var(--brand-soft), var(--card));
+  text-align: center;
+}
+.community-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  color: var(--text-main);
+  font-size: var(--font-display);
+  font-weight: 600;
+  line-height: var(--leading-display);
+}
+.community-logo { width: 32px; height: 32px; border-radius: 9px; }
+.community-intro {
+  display: block;
+  margin: var(--space-sm) 0 var(--space-xl);
+  color: var(--text-sub);
+  font-size: var(--font-body);
+  line-height: var(--leading-body);
+}
+@media (max-height: 720px) {
+  .community-content { padding-top: var(--space-xl); }
+}

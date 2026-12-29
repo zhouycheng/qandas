@@ -84,12 +84,27 @@ async function main() {
   const vm = new PracticeViewModel({ storage })
   const restored = await vm.load({ sessionId: 's1' })
   assert.equal(restored.data.isCompleted, true)
+  assert.equal(restored.data.resultSubmitted, false, '仅在本机保存时不展示已提交')
+  let submitted
+  const releaseStatus = vm.observeSaveStatus(data => { submitted = data.resultSubmitted })
+  assert.equal(submitted, false)
   assert.equal(vm.session.state.score, 0)
   assert.equal(restored.command, undefined)
   offline = false
   await flush(recovered)
   await flush(recovered)
   assert.equal(recovered.get('s1').cloudConfirmed, true)
+  assert.equal(submitted, true, '云端确认后更新练习总结')
+  releaseStatus()
+  vm.answerSnapshot = recovered.get('s1')
+  vm.setResultFilter('wrong')
+  vm.pauseStudy()
+  assert.equal(vm.session.state.resultItems.length, 0)
+  const returned = await vm.checkWriter()
+  assert.equal(returned.data.resultFilter, 'wrong')
+  assert.equal(returned.data.filteredResultItems.length, 1)
+  assert.equal(returned.data.filteredResultItems[0].correctText, 'A. 甲', '从题目详情返回后重新载入当前场次的答案')
+
   assert.equal(recovered.get('s1').localResult.objective.wrong, 1)
   const finishes = requests.filter(r => !r.offline && r.method === 'POST' && r.body && r.body.kind === 'FINISH')
   assert.equal(finishes.length, 1, '丢响应后读取原回执，不重传交卷')
@@ -166,6 +181,36 @@ async function main() {
   assert.equal(data['qandaOnline:u1:old'], undefined, '云端确认且仅保留本机结果的旧练习可清理')
   assert.deepEqual(data['qandaOnlineCompleted:u1'], completed.slice(0, 5).concat('pending'), '保留最近五份和仍未云端确认的练习')
   assert.deepEqual(removed, ['old'])
+  const protectedIds = ['recent-5', 'recent-4', 'recent-3', 'pending']
+  data['qandaOnline:u1:recent-5'].assessmentCommands = { i1: { value: 'WRONG' } }
+  data['qandaOnline:u1:recent-4'].status = 'IN_PROGRESS'
+  data['qandaSync:v1:u1:recent-3'] = { userId: 'u1', sessionId: 'recent-3', revision: 1, acknowledgedRevision: 0 }
+  data['qandaOnline:u2:recent-2'] = { id: 'recent-2' }
+  data['qandaOnlineLast:u1'] = 'recent-1'
+  const setter = storage.setEncrypted
+  const orphan = vault.PREFIX + 'u1:orphan'
+  data[orphan] = {}
+  storage.setEncrypted = async (id, value) => {
+    if (data[orphan]) throw { errMsg: 'setStorage:fail storage limit exceeded' }
+    return setter(id, value)
+  }
+  const retry = await recovered.sealSnapshot({ ...snapshot, id: 'retry' })
+  assert.equal(data[orphan], undefined)
+  assert(data['qandaOnline:u1:recent-2'], '实际写入超限时先回收无引用块，不提前删除已同步副本')
+  vault.discard(retry, storage)
+  storage.setEncrypted = setter
+  storage.info = () => ({ currentSize: data['qandaOnline:u1:recent-2'] ? 10200 : 8100, limitSize: 10240 })
+  const created = await recovered.sealSnapshot({ ...snapshot, id: 'new' })
+  assert.equal(data['qandaOnline:u1:recent-2'], undefined, '额度不足时可提前回收最早的已同步副本')
+  for (const id of protectedIds.concat('recent-1')) assert(data['qandaOnline:u1:' + id], id + ' 不得回收')
+  assert(data['qandaOnline:u2:recent-2'])
+  assert(data['qandaSync:v1:u1:recent-3'])
+  assert.deepEqual((await vault.read(storage, created.items[0].gradingRef, created.items[0].question)).correctAnswer, ['A'])
+  vault.discard(created, storage)
+  storage.setEncrypted = async () => { throw { errMsg: 'setStorage:fail storage limit exceeded' } }
+  await assert.rejects(recovered.sealSnapshot({ ...snapshot, id: 'new' }), /小程序缓存空间不足/)
+  storage.setEncrypted = setter
+  delete storage.info
   storage.set('qandaAuth', { provider: 'email', userId: 'u2', token: 'token2' })
   recovered.identity()
   assert.equal((await recovered.send('s1', { sequence: 3 }, 'u1')).statusCode, 401)

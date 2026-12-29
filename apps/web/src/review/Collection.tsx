@@ -9,7 +9,7 @@ import { Modal } from '../Modal'
 import { SelectMenu } from '../SelectMenu'
 import type { Question } from '../practice/types'
 import type { Page, Scope } from '../types'
-import { answerText, buildScope, dateLabel, type Chip, type CollectionKind, type CollectionRow, type CollectionSummary } from './model'
+import { answerText, availableForPractice, buildScope, dateLabel, type Chip, type CollectionKind, type CollectionRow, type CollectionSummary } from './model'
 import { Notebook, Pagination, Pending, useRead } from './shared'
 
 const tabs: Record<CollectionKind, [Chip, string, keyof CollectionSummary][]> = {
@@ -107,11 +107,13 @@ export function Collection({ kind, onPractice }: CollectionProps) {
   const subjects = new Map(allFacets.map(f => [f.subjectId, f.subjectName]))
   const banks = new Map(allFacets.filter(f => !subjectId || subjectId === f.subjectId).map(f => [f.questionBankId, f.questionBankName]))
   const facets = (chip === 'subjective' ? filters?.subjectiveFacets : filters?.facets) ?? []
-  // Only the server can resolve the complete eligible set across pages.
+  // 分页时按服务端给出的可练题数选库。历史条目可以保留，已下架题库不能发卷。
   const complete = list && list.total === list.items.length
-  const candidates = complete ? list.items.filter(row => row.available) : facets.filter(f =>
-    (!subjectId || subjectId === f.subjectId) && (!bankId || bankId === f.questionBankId))
-  const scope = buildScope(kind, chip, candidates, complete ? candidates.length : list?.total ?? 0)
+  const eligible = facets.filter(f => (!subjectId || subjectId === f.subjectId) &&
+    (!bankId || bankId === f.questionBankId) && availableForPractice(f, chip) > 0)
+  const candidates = complete ? list.items.filter(row => row.available) : eligible
+  const count = complete ? candidates.length : eligible.reduce((sum, f) => sum + availableForPractice(f, chip), 0)
+  const scope = list && buildScope(kind, chip, candidates, count)
   const resetPage = (n = 1) => { setExpanded(''); setPage(n) }
   function removed() {
     setRemoving(undefined)

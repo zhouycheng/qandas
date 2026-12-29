@@ -1,217 +1,197 @@
+<import src="../../templates/practice-options.wxml" />
 <view class="bank-detail-page">
   <view class="bk-head" style="padding-top: {{homeStatusBarHeight}}px;">
-    <view class="bk-navigation" style="height: {{homeNavigationBarHeight}}px;"><text class="bk-title">题库</text></view>
-    <view class="bk-tools">
-      <view class="bk-search">
-        <view class="bk-search-icon"></view>
-        <input
-          class="bk-search-input"
-          value="{{searchKeyword}}"
-          placeholder="搜索题库 / 章节"
-          placeholder-class="bk-search-ph"
-          confirm-type="search"
-          maxlength="20"
-          bindinput="handleSearchInput"
-          bindconfirm="handleSearchConfirm"
-        />
-        <view
-          class="bk-search-clear"
-          wx:if="{{searchKeyword}}"
-          bindtap="handleSearchClear"
-          hover-class="bk-icon-hover"
-          hover-start-time="0"
-          hover-stay-time="80"
-        >×</view>
+    <view class="bk-navigation" style="height: {{homeNavigationBarHeight}}px; padding-right: {{homeNavigationRight}}px;">
+      <text class="bk-title">题库</text>
+      <view wx:if="{{filterToggle.enabled}}" class="filter-reset" bindtap="handleFilterToggle" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+        {{filterToggle.restoring ? '恢复筛选' : '重置筛选'}}
       </view>
+    </view>
+    <view class="bk-tools">
+      <view class="bk-search search-field {{searchFocus ? 'is-focused' : ''}}">
+        <view class="search-icon" aria-hidden="true"></view>
+        <input class="search-input" value="{{searchKeyword}}" placeholder="搜索题库或章节" aria-label="搜索题库或章节"
+          placeholder-class="search-placeholder" confirm-type="search" maxlength="20" bindfocus="handleSearchFocus"
+          bindblur="handleSearchBlur" bindinput="handleSearchInput" bindconfirm="handleSearchConfirm" />
+        <view wx:if="{{searchKeyword}}" class="search-clear" bindtap="handleSearchClear" aria-label="清空关键词" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+          <image class="clear-icon" src="/assets/icons/arco-close.svg" aria-hidden="true" />
+        </view>
+      </view>
+      <view wx:if="{{searchFocus || searchActive}}" class="search-cancel" bindtap="handleSearchCancel" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">取消</view>
     </view>
     <view class="catalog-filters">
-      <picker class="catalog-picker" range="{{filterColleges}}" range-key="name" value="{{filterCollegeIndex}}" bindchange="handleCollegeFilter"><view class="filter-select" aria-label="学院筛选">{{filterColleges[filterCollegeIndex].name || '全部学院'}}</view></picker>
-      <picker class="catalog-picker" range="{{filterMajors}}" range-key="name" value="{{filterMajorIndex}}" bindchange="handleMajorFilter"><view class="filter-select" aria-label="专业筛选">{{filterMajors[filterMajorIndex].name || '全部专业'}}</view></picker>
-      <picker class="catalog-picker" range="{{filterGrades}}" value="{{filterGradeIndex}}" bindchange="handleGradeFilter"><view class="filter-select" aria-label="年级筛选">{{filterGrades[filterGradeIndex] || '全部年级'}}</view></picker>
+      <picker class="catalog-picker" range="{{filterColleges}}" range-key="name" value="{{filterCollegeIndex}}" bindchange="handleCollegeFilter">
+        <view class="filter-select {{filterCollegeIndex ? 'selected' : ''}}"
+          hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80" aria-label="学院筛选，{{filterColleges[filterCollegeIndex].name}}"><text>{{filterCollegeIndex ? filterColleges[filterCollegeIndex].name : '选择学院'}}</text></view>
+      </picker>
+      <picker class="catalog-picker" range="{{filterMajors}}" range-key="name" value="{{filterMajorIndex}}" disabled="{{!filterCollegeIndex}}" bindchange="handleMajorFilter">
+        <view class="filter-select {{filterMajorIndex ? 'selected' : ''}}"
+          hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80" bindtap="handleMajorHint" aria-label="专业筛选，{{filterCollegeIndex ? filterMajors[filterMajorIndex].name : '请先选择学院'}}"><text>{{filterMajorIndex ? filterMajors[filterMajorIndex].name : '选择专业'}}</text></view>
+      </picker>
+      <picker class="catalog-picker" range="{{filterGrades}}" value="{{filterGradeIndex}}" bindchange="handleGradeFilter">
+        <view class="filter-select {{filterGradeIndex ? 'selected' : ''}}"
+          hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80" aria-label="年级筛选，{{filterGrades[filterGradeIndex]}}"><text>{{filterGradeIndex ? filterGrades[filterGradeIndex] : '选择年级'}}</text></view>
+      </picker>
     </view>
     <view wx:if="{{filterError && !catalogError}}" class="load-note" bindtap="loadFilters" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{filterError}} · 重试</view>
+    <view wx:elif="{{!hasFilters && !filterError}}" class="filter-hint">默认显示通用课程，选择学院、专业和年级可查看更多</view>
   </view>
 
-  <view class="mock-selection" wx:if="{{mockSelection}}"><view class="mock-selection-main"><text>选择模拟考章节</text><text class="config-note">点击章节或整科卡片开考 · 45 分钟</text></view><button class="q-button q-button--text" bindtap="handleExitMock" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">退出选择</button></view>
-  <view class="catalog-content">
-  <view class="workbench">
-    <scroll-view class="rail" wx:if="{{hasRecentPractice || subjects.length}}" scroll-y enhanced bounces="{{false}}" show-scrollbar="{{false}}">
-      <view class="rail-inner">
-        <view
-          wx:if="{{hasRecentPractice}}"
-          class="rail-item {{railMode === 'recent' ? 'is-active' : ''}}"
-          bindtap="handleRecentTap"
-          hover-class="rail-item-hover"
-          hover-start-time="0"
-          hover-stay-time="80"
-        >
-          <view class="rail-bar"></view>
-          <view class="rail-body">
-            <text class="rail-name">最近在刷</text>
-          </view>
-        </view>
+  <view class="mock-selection" wx:if="{{mockSelection}}">
+    <view class="mock-selection-main"><text>选择模拟考范围</text><text class="config-note">点击整科或章节直接开考，限时 45 分钟</text></view>
+    <button class="q-button q-button--text" bindtap="handleExitMock" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">退出选择</button>
+  </view>
 
-        <view
-          wx:for="{{subjects}}"
-          wx:key="id"
-          class="rail-item {{item.active ? 'is-active' : ''}}"
-          data-subject-id="{{item.id}}"
-          bindtap="handleSubjectSwitch"
-          hover-class="rail-item-hover"
-          hover-start-time="0"
-          hover-stay-time="80"
-        >
-          <view class="rail-bar"></view>
-          <view class="rail-body rail-subject-name">
-            <text class="rail-name">{{item.displayName.title}}</text>
+  <view class="catalog-content {{searchActive ? 'is-searching' : ''}}">
+    <view class="workbench">
+      <scroll-view class="rail" wx:if="{{subjects.length || subjectsHasMore}}" scroll-y enhanced bounces="{{false}}" show-scrollbar="{{false}}" scroll-into-view="{{railAnchor}}">
+        <view class="rail-inner">
+          <view wx:for="{{subjects}}" wx:key="id" id="subject-{{item.id}}" class="rail-item {{item.active ? 'is-active' : ''}}"
+            data-subject-id="{{item.id}}" bindtap="handleSubjectSwitch" aria-role="button" aria-selected="{{item.active}}"
+            hover-class="rail-item-hover" hover-start-time="0" hover-stay-time="80">
+            <text class="rail-name {{item.wrapAtSpaces ? 'word-groups' : ''}}">{{item.displayName.title}}</text>
             <text class="rail-version" wx:if="{{item.displayName.version}}">{{item.displayName.version}}</text>
           </view>
+          <view class="more-link" wx:if="{{subjectsHasMore}}" bindtap="handleSubjectsMore" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">更多科目</view>
         </view>
+      </scroll-view>
 
-        <view class="load-note" wx:if="{{subjectsHasMore}}" bindtap="handleSubjectsMore" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">更多科目</view>
-      </view>
-    </scroll-view>
-
-    <scroll-view class="panel" scroll-y enhanced bounces show-scrollbar="{{false}}" refresher-enabled="{{!configSheetVisible && !routeLoadingVisible}}" refresher-triggered="{{pullRefreshing}}" bindrefresherrefresh="onPullDownRefresh">
+      <scroll-view class="panel" scroll-y enhanced bounces show-scrollbar="{{false}}" scroll-top="{{panelScrollTop}}"
+        refresher-enabled="{{!searchActive && !configSheetVisible && !routeLoadingVisible}}" refresher-triggered="{{pullRefreshing}}" bindrefresherrefresh="onPullDownRefresh">
+        <view class="panel-inner">
+          <view wx:if="{{catalogError}}" class="load-note" bindtap="handleCatalogErrorRetry" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80" aria-role="button">{{filterError ? '筛选选项和题库加载失败' : catalogError}} · 点击重试</view>
+          <view wx:if="{{pullRefreshState && !pullRefreshing && !catalogError && !filterError}}" class="load-note" aria-live="polite">{{pullRefreshMessage}}</view>
+          <view wx:if="{{catalogSwitching || catalogLoading && !rows.length}}" class="loading-skeleton" aria-label="正在加载题库">
+            <view class="skeleton-cover"></view>
+            <view wx:for="{{[1,2,3]}}" wx:key="*this" class="skeleton-block"></view>
+          </view>
+          <block wx:elif="{{subject}}">
+            <view class="stat-card" bindtap="handleStatTap" aria-role="button" aria-label="{{subject.name}}，{{mockSelection ? '开始模拟考' : '整科练习'}}"
+              hover-class="stat-card-hover" hover-start-time="0" hover-stay-time="80">
+              <view class="cover-orbit"></view>
+              <image class="cover-books" src="/assets/icons/bank-books.svg" mode="aspectFit" aria-hidden="true" />
+              <view class="cover-copy">
+                <text class="stat-scope {{subject.wrapAtSpaces ? 'word-groups' : ''}}">{{subject.name}}</text>
+                <view class="stat-line" wx:if="{{stats}}">
+                  <text>{{stats.hasProgress ? '已答 ' + stats.answered + '/' + stats.total + ' 题' : '共 ' + stats.total + ' 题'}}</text>
+                  <text wx:if="{{stats.hasProgress && stats.accuracy !== null}}">正确率 {{stats.accuracyText}}</text>
+                  <text wx:elif="{{!stats.hasProgress && subject.bankCount > 1}}">{{subject.bankCount}} 个题库</text>
+                </view>
+                <view class="stat-more">{{mockSelection ? '开始模拟考' : '整科练习'}}<view class="go-arrow"></view></view>
+              </view>
+            </view>
+            <view class="chapter-list">
+              <view class="chapter-group {{group.wholeBank ? 'whole-bank' : ''}}" wx:for="{{chapterGroups}}" wx:for-item="group" wx:key="id">
+                <view wx:if="{{!group.wholeBank && showBankTitles}}" class="group-head" data-id="{{group.id}}" bindtap="handleGroupToggle"
+                  aria-role="button" aria-expanded="{{!foldedBanks[group.id]}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+                  <image class="folder" src="/assets/icons/bank-folder.svg" aria-hidden="true" />
+                  <text class="group-name">{{group.name}}</text>
+                  <text class="group-total" wx:if="{{foldedBanks[group.id]}}">{{group.rows.length}} 项</text>
+                  <image class="fold-icon {{foldedBanks[group.id] ? '' : 'expanded'}}" src="/assets/icons/arco-down.svg" aria-hidden="true" />
+                </view>
+                <view wx:elif="{{!group.wholeBank}}" class="group-head">
+                  <text class="group-name">章节练习</text><text class="group-total">{{group.rows.length}} 项</text>
+                </view>
+                <block wx:if="{{group.wholeBank || !showBankTitles || !foldedBanks[group.id]}}">
+                  <bank-list-item wx:for="{{group.rows}}" wx:key="id" bank="{{item}}" show-config="{{!mockSelection}}"
+                    bind:open="handleBankOpen" bind:configure="handleBankConfigure" />
+                </block>
+              </view>
+            </view>
+            <view class="more-link" wx:if="{{catalogHasMore}}" bindtap="handleBanksMore" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">加载更多章节</view>
+            <view class="empty-block" wx:if="{{!rows.length && !catalogLoading && !catalogError}}">{{listEmptyText}}</view>
+          </block>
+          <view class="empty-block" wx:elif="{{!catalogError}}">
+            <image class="empty-art" src="/assets/icons/bank-books.svg" mode="aspectFit" aria-hidden="true" />
+            <text class="empty-title">{{subjectsHasMore ? '本页暂无匹配课程' : hasFilters ? '没有符合筛选条件的题库' : '暂无通用课程'}}</text>
+            <text wx:if="{{hasFilters}}">试试调整学院、专业或年级</text>
+            <button wx:if="{{hasFilters}}" class="q-button q-button--text" bindtap="handleFilterToggle" hover-class="q-button-hover">查看通用课程</button>
+            <button class="q-button q-button--text" bindtap="handleRequestCourse" hover-class="q-button-hover">反馈缺少课程</button>
+          </view>
+        </view>
+      </scroll-view>
+    </view>
+    <scroll-view wx:if="{{searchActive}}" class="search-panel" scroll-y enhanced show-scrollbar="{{false}}" scroll-top="{{searchScrollTop}}">
       <view class="panel-inner">
-        <view wx:if="{{catalogSwitching || catalogLoading && !rows.length}}" class="loading-skeleton" aria-label="正在加载题库"><view wx:for="{{[1,2,3]}}" wx:key="*this" class="skeleton-block"></view></view>
-        <view wx:if="{{catalogError}}" class="load-note" bindtap="handleCatalogErrorRetry" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80" aria-role="button">{{filterError ? '筛选选项和题库加载失败' : catalogError}} · 点击重试</view>
-        <view class="catalog-empty" wx:if="{{!catalogLoading && !catalogError && !subject}}">
-          <view>当前筛选下暂无公开题库</view>
-          <view bindtap="handleRequestCourse" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">反馈缺少课程</view>
+        <view wx:if="{{searchResults.length}}" class="search-head">
+          <text class="group-name">搜索结果</text><text class="group-total">{{searchResults.length}}{{searchHasMore ? '+' : ''}} 条</text>
         </view>
-        <view wx:if="{{pullRefreshState && !pullRefreshing && !catalogError && !filterError}}" class="load-note" aria-live="polite">{{pullRefreshMessage}}</view>
-        <!-- 搜索态：跨科目命中，点一行直接配这一章 -->
-        <block wx:if="{{searchActive}}">
-          <view class="search-head">
-            <text class="search-title">搜索结果</text>
-            <text class="search-sub">{{searchResults.length}} 条</text>
+        <view wx:for="{{searchResults}}" wx:key="id" class="search-row">
+          <view class="search-row-main" data-bank-id="{{item.bankId}}" data-chapter-id="{{item.chapterId}}" data-subject-id="{{item.subjectId}}"
+            bindtap="handleSearchResultTap" aria-role="button" hover-class="row-hover" hover-start-time="0" hover-stay-time="80">
+            <text class="search-row-title">{{item.titleParts[0]}}<text class="search-hit">{{item.titleParts[1]}}</text>{{item.titleParts[2]}}</text>
+            <text class="search-row-sub">{{item.sourceParts[0]}}<text class="search-hit">{{item.sourceParts[1]}}</text>{{item.sourceParts[2]}} · {{item.metaText}}</text>
           </view>
-
-          <view
-            wx:for="{{searchResults}}"
-            wx:key="id"
-            class="search-row"
-            data-bank-id="{{item.bankId}}"
-            data-chapter-id="{{item.chapterId}}"
-            data-subject-id="{{item.subjectId}}"
-            bindtap="handleSearchResultTap"
-            hover-class="search-row-hover"
-            hover-start-time="0"
-            hover-stay-time="80"
-          >
-            <view class="search-row-main">
-              <text class="search-row-title">{{item.chapterTitle}}</text>
-              <text class="search-row-sub">{{item.subjectName}}<text wx:if="{{item.bankName}}"> · {{item.bankName}}</text> · {{item.metaText}}</text>
-            </view>
-            <button wx:if="{{!mockSelection}}" class="config-icon" catchtap="handleSearchConfigure" aria-label="配置本次答题" hover-class="config-icon-hover" hover-start-time="0" hover-stay-time="80" data-bank-id="{{item.bankId}}" data-chapter-id="{{item.chapterId}}" data-subject-id="{{item.subjectId}}"><image class="config-icon-image" src="/assets/icons/tiaojie.svg" mode="aspectFit" aria-hidden="true" /></button>
-          </view>
-
-          <view class="load-note" wx:if="{{searchLoading}}">正在搜索…</view>
-          <view class="load-note" wx:if="{{searchHasMore && !searchLoading}}" bindtap="handleSearchMore" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">加载更多结果</view>
-          <view class="empty-block" wx:if="{{searchEmptyText && !searchLoading}}">
-            <text>{{searchEmptyText}}</text>
-          </view>
-        </block>
-
-        <block wx:elif="{{subject && !catalogSwitching}}">
-          <view
-            class="stat-card"
-            bindtap="handleStatTap"
-            hover-class="stat-card-hover"
-            hover-start-time="0"
-            hover-stay-time="80"
-          >
-            <view class="stat-top">
-              <text class="stat-scope">{{railMode === 'recent' ? '最近在刷 · ' : ''}}{{subject.name}}</text>
-              <text class="stat-more">{{mockSelection ? '开始模拟考' : '整科练习'}}</text>
-            </view>
-            <view class="stat-row" wx:if="{{stats}}">
-              <view class="stat-item">
-                <text class="stat-value">{{stats.total}}</text>
-                <text class="stat-label">题目总数</text>
-              </view>
-              <view class="stat-line"></view>
-              <view class="stat-item">
-                <text class="stat-value">{{stats.answered}}</text>
-                <text class="stat-label">已答题数</text>
-              </view>
-              <view class="stat-line"></view>
-              <view class="stat-item">
-                <text class="stat-value">{{stats.accuracyText}}</text>
-                <text class="stat-label">正确率</text>
-              </view>
-            </view>
-          </view>
-
-          <view class="chapter-list">
-            <view class="chapter-group" wx:for="{{chapterGroups}}" wx:for-item="group" wx:key="id">
-              <text class="bank-group-title" wx:if="{{showBankTitles}}">{{group.name}}</text>
-              <bank-list-item
-                wx:for="{{group.rows}}"
-                wx:key="id"
-                bank="{{item}}"
-                show-config="{{!mockSelection}}"
-                bind:open="handleBankOpen"
-                bind:configure="handleBankConfigure"
-              />
-            </view>
-          </view>
-          <view class="load-note" wx:if="{{catalogHasMore}}" bindtap="handleBanksMore" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">加载更多章节</view>
-
-          <view class="empty-block" wx:if="{{!rows.length && !catalogLoading && !catalogError}}">
-            <text>{{listEmptyText}}</text>
-          </view>
-        </block>
+          <button wx:if="{{!mockSelection}}" class="config-icon" catchtap="handleSearchConfigure" aria-label="配置{{item.chapterTitle}}练习" hover-class="config-icon-hover" hover-start-time="0" hover-stay-time="80"
+            data-bank-id="{{item.bankId}}" data-chapter-id="{{item.chapterId}}" data-subject-id="{{item.subjectId}}">
+            <image class="config-icon-image" src="/assets/icons/bank-tune.svg" mode="aspectFit" aria-hidden="true" />
+          </button>
+        </view>
+        <view class="load-note" wx:if="{{searchLoading}}" aria-live="polite">正在搜索…</view>
+        <view class="more-link" wx:elif="{{searchError}}" bindtap="handleSearchRetry" aria-role="button" hover-class="chip-flat-hover">{{searchError}} · 重试</view>
+        <view class="more-link" wx:elif="{{searchHasMore}}" bindtap="handleSearchMore" aria-role="button" hover-class="chip-flat-hover">加载更多结果</view>
+        <view class="empty-block" wx:elif="{{searchEmptyText}}">
+          <image class="empty-art" src="/assets/icons/bank-books.svg" mode="aspectFit" aria-hidden="true" />
+          <text class="empty-title">{{searchEmptyText}}</text>
+          <text>试试更短的关键词，或调整学院、专业和年级</text>
+          <button class="q-button q-button--text" bindtap="handleSearchCancel" hover-class="q-button-hover">返回题库</button>
+        </view>
       </view>
     </scroll-view>
-  </view>
   </view>
 
   <bottom-sheet visible="{{configSheetVisible}}" title="{{configTitle}}" fixed-footer bind:close="handleSheetClose">
-        <view class="config-body">
-          <text class="config-sub">{{configSubtitle}}</text>
-          <scroll-view class="config-banks" scroll-x wx:if="{{sheetBanks.length}}"><view class="config-bank-list">
-            <view class="seg-chip bank-chip {{sheetAllBanksSelected ? 'is-active' : ''}}" data-id="all" bindtap="handleSheetBank" aria-role="checkbox" aria-checked="{{sheetAllBanksSelected}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">全选</view>
-            <view class="seg-chip bank-chip {{item.selected ? 'is-active' : ''}}" wx:for="{{sheetBanks}}" wx:key="id" data-id="{{item.id}}" bindtap="handleSheetBank" aria-role="checkbox" aria-checked="{{item.selected}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{item.selected ? '✓ ' : ''}}{{item.name}}</view>
-          </view></scroll-view>
-          <view class="config-rows">
-            <view class="config-row config-row-stacked" wx:if="{{!mockSelection}}"><text class="config-label">答题模式</text><view class="seg-group">
-              <view wx:for="{{modeOptions}}" wx:key="value" class="seg-chip {{sheetMode === item.value ? 'is-active' : ''}}" data-value="{{item.value}}" bindtap="handleSheetMode" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{item.label}}</view>
-            </view></view>
-            <view class="config-row config-row-stacked" wx:if="{{sheetMode === 'practice'}}">
-              <text class="config-label">反馈时机</text>
-              <view class="seg-group config-wrap">
-                <button class="q-button seg-chip {{sheetFeedback === 'IMMEDIATE' ? 'is-active' : ''}}" data-value="IMMEDIATE" bindtap="handleSheetFeedback" aria-pressed="{{sheetFeedback === 'IMMEDIATE'}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">即时反馈</button>
-                <button class="q-button seg-chip {{sheetFeedback === 'AFTER_FINISH' ? 'is-active' : ''}}" data-value="AFTER_FINISH" bindtap="handleSheetFeedback" aria-pressed="{{sheetFeedback === 'AFTER_FINISH'}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">交卷后反馈</button>
-              </view>
-              <text class="config-note">{{sheetFeedback === 'IMMEDIATE' ? '确认答案后显示对错，可查看答案与解析' : '交卷后统一查看对错、答案与解析'}}</text>
-            </view>
-            <view class="config-row config-row-stacked" wx:if="{{sheetMode === 'practice'}}">
-              <text class="config-label">出题顺序</text>
-              <view class="seg-group config-wrap">
-                <button class="q-button seg-chip {{sheetOrder === 'order' ? 'is-active' : ''}}" data-value="order" bindtap="handleSheetOrder" aria-pressed="{{sheetOrder === 'order'}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">顺序出题</button>
-                <button class="q-button seg-chip {{sheetOrder === 'random' ? 'is-active' : ''}}" data-value="random" bindtap="handleSheetOrder" aria-pressed="{{sheetOrder === 'random'}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">随机出题</button>
-              </view>
-            </view>
-            <view class="config-row config-row-stacked"><text class="config-label">这次做多少题</text><view class="seg-group config-wrap">
-              <button wx:for="{{countOptions}}" wx:key="value" class="q-button seg-chip {{sheetCount === item.value ? 'is-active' : ''}}" data-value="{{item.value}}" disabled="{{item.disabled}}" bindtap="handleSheetCount" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{item.label}}</button>
-            </view><text class="config-note" wx:if="{{sheetLimitHint}}">{{sheetLimitHint}}</text></view>
-            <view wx:if="{{sheetMode !== 'view'}}" class="config-row config-row-stacked"><text class="config-label">答题时间</text><view class="seg-group config-wrap">
-              <view wx:for="{{durationOptions}}" wx:key="value" class="seg-chip {{!sheetDurationCustom && sheetDuration === item.value ? 'is-active' : ''}}" data-value="{{item.value}}" bindtap="handleSheetDuration" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{item.label}}</view>
-              <view class="seg-chip {{sheetDurationCustom ? 'is-active' : ''}}" data-value="custom" bindtap="handleSheetDuration" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">自定义</view>
-            </view><input wx:if="{{sheetDurationCustom}}" class="duration-input" type="number" value="{{sheetDuration || ''}}" bindinput="handleCustomDuration" placeholder="1～1440 分钟" aria-label="自定义分钟数" /><text class="config-note" wx:if="{{sheetDurationError}}">{{sheetDurationError}}</text></view>
-            <view class="config-row"><text class="config-label">只答错题</text><view class="config-row-tail"><text class="config-inline-hint" wx:if="{{!sheetWrongCount}}">暂无错题</text><switch checked="{{sheetOnlyWrong}}" color="#2563EB" bindchange="handleSheetOnlyWrong" aria-label="只答错题" /></view></view>
-            <text class="config-note" wx:if="{{sheetScopeLoading}}">正在读取可练习题数…</text>
-            <button class="q-button q-button--text" wx:if="{{sheetScopeError}}" bindtap="refreshSheetScope" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">{{sheetScopeError}} · 重试</button>
+    <view class="config-body">
+      <template is="practice-options" data="{{modeOptions, sheetMode, sheetFeedback, sheetOrder, mockSelection}}" />
+      <view wx:if="{{sheetBanks.length || sheetWrongCount || sheetOnlyWrong}}" class="config-section">
+        <view wx:if="{{sheetBanks.length}}" class="config-line bank-toggle" bindtap="handleToggleBanks" aria-role="button"
+          aria-label="{{sheetRangeText}}，{{sheetBanksOpen ? '收起' : '选择题库'}}" aria-expanded="{{sheetBanksOpen}}"
+          hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+          <text class="config-label">选择题库</text>
+          <view class="scope-action">
+            {{sheetRangeText}}
+            <image class="fold-icon {{sheetBanksOpen ? 'expanded' : ''}}" src="/assets/icons/arco-down.svg" aria-hidden="true" />
           </view>
         </view>
-        <view slot="footer" class="config-actions">
-          <view class="config-preset-row">
-          <picker class="config-preset" range="{{sheetPresets}}" range-key="name" value="{{sheetPresetIndex}}" disabled="{{!sheetPresets.length}}" bindchange="handleSheetPreset"><view class="preset-picker" aria-label="选择本次答题预设"><text class="preset-picker-label">{{sheetPresets.length ? '预设：' + sheetPresetName : '暂无模拟考预设'}}</text><image wx:if="{{sheetPresets.length}}" class="preset-picker-arrow" src="/assets/icons/arco-down.svg" mode="aspectFit" aria-hidden="true" /></view></picker>
-            <button class="q-button q-button--text" bindtap="handlePresetSave" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">保存为预设</button>
+        <view class="config-bank-list" wx:if="{{sheetBanksOpen && sheetBanks.length}}">
+          <view class="bank-choice" data-id="all" bindtap="handleSheetBank" aria-role="checkbox" aria-checked="{{sheetSomeBanksSelected ? 'mixed' : sheetAllBanksSelected}}"
+            hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+            <view class="selection {{sheetAllBanksSelected ? 'selected' : (sheetSomeBanksSelected ? 'partial' : '')}}"></view>
+            <text class="bank-label">全选</text>
           </view>
-          <button class="q-button q-button--primary config-btn" disabled="{{sheetStartDisabled}}" bindtap="handleConfigConfirm" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">{{sheetStartText}}</button>
+          <view wx:for="{{sheetBanks}}" wx:key="id" class="bank-choice" data-id="{{item.id}}" bindtap="handleSheetBank"
+            aria-role="checkbox" aria-checked="{{item.selected}}" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+            <view class="selection {{item.selected ? 'selected' : ''}}"></view>
+            <text class="bank-label">{{item.name}}</text>
+            <text class="bank-total">{{item.count}} 题</text>
+          </view>
         </view>
+        <view wx:if="{{sheetWrongCount || sheetOnlyWrong}}" class="config-line wrong-scope">
+          <text class="config-label">只练错题</text>
+          <text class="config-note">{{sheetWrongCount}} 题</text>
+          <switch checked="{{sheetOnlyWrong}}" color="#2563EB" bindchange="handleSheetOnlyWrong" aria-label="只练当前范围的错题" />
+        </view>
+      </view>
+    </view>
+
+    <view slot="footer" class="config-actions">
+      <text wx:if="{{sheetScopeError}}" class="config-error" aria-live="polite">{{sheetScopeError}}</text>
+      <view class="config-preset-row">
+        <picker class="config-preset" range="{{sheetPresets}}" range-key="name" value="{{sheetPresetIndex}}" disabled="{{!sheetPresets.length}}" bindchange="handleSheetPreset">
+          <view class="preset-picker" aria-label="当前{{sheetPresetName}}，点击切换答题预设">
+            <text class="preset-caption">预设</text>
+            <text class="preset-picker-label">{{sheetPresets.length ? sheetPresetName : '暂无模拟考预设'}}</text>
+            <image wx:if="{{sheetPresets.length}}" class="preset-picker-arrow" src="/assets/icons/arco-down.svg" mode="aspectFit" aria-hidden="true" />
+          </view>
+        </picker>
+        <button wx:if="{{sheetIsCustom}}" class="q-button q-button--text" bindtap="handlePresetSave" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">保存为预设</button>
+        <text wx:else class="config-note">调整仅对本次生效</text>
+      </view>
+      <button wx:if="{{sheetScopeError}}" class="q-button q-button--primary config-start" bindtap="refreshSheetScope" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">重新核对题量</button>
+      <button wx:else class="q-button q-button--primary config-start {{sheetStartDisabled ? 'q-button--disabled' : ''}}" disabled="{{sheetStartDisabled}}" bindtap="handleConfigConfirm" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">
+        <text>{{sheetStartText}}</text>
+        <text class="start-summary" wx:if="{{sheetStartSummary}}">{{sheetStartSummary}}</text>
+      </button>
+    </view>
   </bottom-sheet>
 </view>

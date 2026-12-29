@@ -1,9 +1,10 @@
-.favorite-book .saved-tabs { justify-content: space-between; gap: 6px; }
-.saved-tabs .book-tab { justify-content: center; flex: 1; white-space: nowrap; }
-.saved-tabs .tab-current { color: var(--brand-dark); }
-.favorite-book .entry-source { position: relative; }
-.favorite-book .star-space { padding-right: 36px; }
-.favorite-book .unavailable-pick .entry-body { padding-left: 34px; }
+.favorite-book .subject-banner { background: linear-gradient(110deg, #fff3d9, #fffaf0); }
+.favorite-book .subject-banner .progress-track { background: #f5e6c8; }
+.favorite-book .progress-track view { background: #eea323; }
+.favorite-book .cover-paper { border-color: #d8881b; }
+.favorite-book .cover-face { background: linear-gradient(135deg, #ffd87d, #ffb532 52%, #f19813); }
+.favorite-book .cover-ribbon { background: var(--brand); }
+.favorite-book .entry-source { position: relative; padding-right: 36px; }
 .saved-star.q-button {
   position: absolute;
   top: -13px;
@@ -24,9 +25,8 @@
 .saved-done::before { width: 4px; height: 8px; margin: -3px 1px 0 2px; background: none; border-radius: 0; border: solid var(--practice-correct); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .favorite-book .entry-redo { margin-left: auto; padding-left: 15px; }
 .favorite-book .entry-redo::after { content: ''; width: 6px; height: 6px; margin-right: 2px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
-.favorite-book .launch-button:not(.launch-disabled) { background: var(--brand); color: var(--card); }
+
 .favorite-book .empty-drawing.saved-empty::after { background: none; content: '☆'; width: 30px; height: 30px; top: 42px; left: 63px; color: var(--warning); font-size: 26px; line-height: 30px; }
-@media (max-width: 355px) {
-  .saved-tabs .book-tab { gap: 3px; font-size: 14px; }
-  .saved-tabs .tab-count { font-size: 11px; }
+.favorite-book .cover-mark {
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.8 14.96 8.75 21.6 9.7 16.78 14.35 17.92 21 12 17.88 6.08 21 7.22 14.35 2.4 9.7 9.04 8.75Z' stroke='white' stroke-width='1.5' stroke-linejoin='round' fill='white'/%3E%3C/svg%3E") center / contain no-repeat;
 }

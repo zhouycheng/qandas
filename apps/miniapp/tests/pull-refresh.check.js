@@ -25,6 +25,12 @@ async function main() {
       page.refresh = options => page.viewModel.refreshRemote(options)
       page.loadFilters = () => Promise.resolve()
       page.handleRetryLoad = () => page.viewModel.refreshRemote({ force: true })
+      if (name === 'stats') {
+        assert.equal(page.data.requiresLogin, true)
+        await page.onPullDownRefresh()
+        assert.equal(requests, 0, '游客下拉复盘不请求个人统计')
+        page.data.requiresLogin = false
+      }
       if (name === 'bank-detail') {
         let filters = 0, catalog = 0
         const retry = instance(definition)
@@ -52,7 +58,7 @@ async function main() {
       const file = fs.readFileSync(require.resolve('../miniprogram/page/' + name + '/index.wxml'), 'utf8')
       assert(name === 'bank-detail' ? file.includes('pullRefreshMessage') : file.includes('templates/refresh-status.wxml'), name + ' 使用统一可见提示')
     }
-    assert.equal(stopped, 4)
+    assert.equal(stopped, 5, '含游客复盘在内的五次下拉均停止原生刷新')
     const gate = deferred()
     const page = instance(withPageLifecycle({ data: {}, onPullDownRefresh() { return gate.promise } }))
     const pending = page.onPullDownRefresh()

@@ -4,6 +4,7 @@ const remote = require('../miniprogram/repositories/remote-data-repository.js')
 const auth = require('../miniprogram/repositories/auth-repository.js')
 const { QuestionDetailViewModel } = require('../miniprogram/viewmodels/question-detail-viewmodel.js')
 const repository = require('../miniprogram/repositories/practice-repository.js')
+const { trendWindow } = require('../miniprogram/utils/stats-period.js')
 const values = {}
 const storage = require('./helpers/encrypted-storage.js').encrypted({ get: (k) => values[k], set: (k,v) => { values[k] = v }, remove: (k) => delete values[k] })
 const calls = []
@@ -32,8 +33,8 @@ api.request = async (method, path, body) => {
   if (path === '/me') return { ok: true, data: { id: 'u1', nickname: '同学', version: 2, collegeId: 'c1', majorId: 'm1' } }
   if (path === '/search') return { ok: true, data: { total: 1, page: 1, items: [{ id: 'q1', questionBankId: 'b1', kind: 'QUESTION', title: '题目', summary: '课程一' }] } }
   if (path.startsWith('/questions/')) return { ok: true, data: { id: 'q1', revisionId: 'r1', questionBankId: 'b1', type: 'SINGLE_CHOICE', stem: '题目', options: [{ key: 'A', content: '选项' }], correctAnswer: body && body.includeAnswers ? ['A'] : null, explanation: body && body.includeAnswers ? '不可提前显示' : null } }
-  if (path === '/me/statistics') return { ok: true, data: { answeredCount: 20, objectiveAccuracy: 0.75, durationSeconds: 600 } }
-  if (path.startsWith('/me/statistics/days')) return { ok: true, data: [{ date: '2026-10-28', answeredCount: 5, correctCount: 4, durationSeconds: 60 }] }
+  if (path === '/me/statistics') return { ok: true, data: { answerAttemptCount: 20, objectiveAnsweredCount: 20, objectiveCorrectCount: 15, durationSeconds: 600 } }
+  if (path === '/me/statistics/days') return { ok: true, data: [{ date: body.startDate, answeredCount: 5, correctCount: 4, durationSeconds: 60 }] }
   return { ok: true, data: {} }
 }
 async function main() {
@@ -87,7 +88,17 @@ async function main() {
   assert.strictEqual(calls.filter(c => c[1] === '/subjects/s21').length, directCalls, '直接入口摘要也复用有效缓存')
   await remote.refresh(storage, 'collection', { kind: 'WRONG' })
   await remote.refresh(storage, 'collection', { kind: 'FAVORITE' })
-  await remote.refresh(storage, 'stats', { period: 'WEEK' })
+  for (const period of ['WEEK', 'MONTH', 'ALL']) {
+    const start = calls.length
+    const { startDate, endDateExclusive } = trendWindow(period)
+    await remote.refresh(storage, 'stats', { period })
+    await remote.refresh(storage, 'stats', { period })
+    assert.deepEqual(calls.slice(start), [
+      ['GET', '/me/statistics', { period }],
+      ['GET', '/me/statistics/days', { startDate, endDateExclusive }]
+    ], period + ' 仅请求匹配的汇总和日明细，重复打开复用缓存')
+    assert.equal(remote.getDailyLog(storage, period)[startDate].answered, 5)
+  }
   await remote.refresh(storage, 'recent')
   assert.strictEqual(repository.getResumableSession(storage).sessionId, 'p1', '创建设备从云端摘要找到进行中练习')
   storage.set('qandaOnlineLast:u1', 'p1')
@@ -101,7 +112,7 @@ async function main() {
   assert.strictEqual((await remote.searchQuestions(storage, '题目', 1)).items[0].questionId, 'q1')
   assert.strictEqual(remote.getWrongBook(storage).q1.wrongCount, 2)
   assert.deepStrictEqual(remote.getFavorites(storage).ids, ['q1'])
-  assert.strictEqual(remote.getDailyLog(storage)['2026-10-28'].answered, 5)
+  assert.strictEqual(remote.getDailyLog(storage)[trendWindow('WEEK').startDate].answered, 5, '切换累计后仍保留近 7 天缓存')
   await remote.loadQuestion(storage, 'q1')
   const view = new QuestionDetailViewModel({ repository, storage }).load({ id: 'q1' }).data
   assert.strictEqual(view.correctText, '')
@@ -126,9 +137,13 @@ async function main() {
   runtime.put('pending-correction', { id: 'pending-correction', questionBankId: 'b1', title: '题库一', status: 'SUBMITTED', route: { subjectId: 's1' }, items: [{ itemId: 'i1', question: correctedQuestion }], localResult: { id: 'result-correction', sessionId: 'pending-correction', submittedAt: '2026-11-12T10:00:00Z', totalCount: 1, answeredCount: 1, objective: { answered: 1, correct: 1, wrong: 0 }, shortAnswer: { rated: 0, correct: 0, wrong: 0 }, items: [{ itemId: 'i1', question: correctedQuestion, outcome: 'CORRECT' }] } })
   await remote.refresh(storage, 'collection', { kind: 'WRONG', page: 1, force: true })
   const correctedPage = remote.getCollection(storage, { kind: 'WRONG', page: 1 }).data
-  assert.equal(correctedPage.total, 5)
-  assert.deepStrictEqual(correctedPage.items.map(item => item.questionId), ['q2', 'q3', 'q4', 'q5', 'q6'], '本地掌握一题后从服务器下一页补齐当前页')
-  assert(calls.some(call => call[1] === '/me/wrong-questions' && call[2].page === 2), '本地移出错题后读取下一页补位')
+  assert.equal(correctedPage.total, 6)
+  assert.deepStrictEqual(correctedPage.items.map(item => item.questionId), ['q2', 'q3', 'q4', 'q5', 'q1'], '重练答对的题仍保留，排到本页答错题后面')
+  assert.equal(correctedPage.items.at(-1).lastOutcome, 'CORRECT')
+  await remote.refresh(storage, 'collection', { kind: 'WRONG', page: 2 })
+  const all = [1, 2].flatMap(page => remote.getCollection(storage, { kind: 'WRONG', page }).data.items)
+  assert.deepEqual(all.map(item => item.questionId), ['q2', 'q3', 'q4', 'q5', 'q6', 'q1'])
+  assert(calls.some(call => call[1] === '/me/wrong-questions' && call[2].status === 'ALL'), '明确读取含答对题的完整错题本')
   runtime.queue.stop()
   const pendingSearch = {}
   const searchVm = new SubjectListViewModel({ storage, repository: { isRemoteEnabled: () => true, searchRemoteQuestions: (storage, text) => new Promise((resolve) => { pendingSearch[text] = resolve }) } })
@@ -170,6 +185,7 @@ async function main() {
   const save = calls.find((c) => Array.isArray(c) && c[0] === 'PUT' && c[1] === '/me/profile')
   assert.strictEqual(save[2].majorId, undefined, '资料更新只提交昵称和头像')
   auth.saveAuth(storage, { provider: 'email', userId: 'u2', token: 'other' })
+  assert.equal(remote.getDailyLog(storage, 'MONTH'), null, '切换账号不继承日明细')
   assert.deepStrictEqual(remote.getFavorites(storage).ids, [], '账号切换立即清理内存快照')
   assert.strictEqual(remote.getSubjectSummaries().length, 0)
   assert.deepStrictEqual(remote.getRecommendations(storage), [], '账号切换清理推荐科目')
@@ -238,7 +254,7 @@ async function main() {
   chapterVm.load('subject')
   const sheet = await chapterVm.openBankConfig('subject', 'bank', 'chapter')
   assert.strictEqual(sheet.data.rows[0].title, '真实章节')
-  assert.strictEqual(sheet.data.configSubtitle, '真实题库 · 真实章节 · 共 2 题')
+  assert.strictEqual(sheet.data.sheetStartSummary, '2 题')
   assert.strictEqual(sheet.data.showBankTitles, false)
   assert.strictEqual(chapterVm.setSheetChapter('missing'), null)
   chapterVm.setSheetChapter('chapter')

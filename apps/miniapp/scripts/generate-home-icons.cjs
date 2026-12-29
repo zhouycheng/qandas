@@ -13,6 +13,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const { homeEntryColors } = require('../miniprogram/utils/design-tokens.js')
 
 const WXSS_PATH = path.resolve(__dirname, '../miniprogram/page/subject-list/index.wxss')
 
@@ -20,78 +21,94 @@ const SVG_ATTRS =
   'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" ' +
   'stroke-linecap="round" stroke-linejoin="round"'
 
-/** class 名 → SVG 内容 */
+const sun = '<circle cx="12" cy="12" r="6.6" fill="#FFBD37"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5M4.2 19.8l1.5-1.5M18.3 5.7l1.5-1.5" stroke="#F49D18" stroke-width="1.6"/>'
+const moon = '<path d="M12 2A10 10 0 1 0 22 13 9.5 9.5 0 0 1 12 2Z" fill="#FFE497"/><path d="m17.8 2 1 3 3 1-3 1-1 3-1-3-3-1 3-1Z" fill="white"/>'
 const ICONS = [
-  {
-    className: 'tip-badge-icon',
-    // 喇叭：公告条左侧
-    svg:
-      `<svg ${SVG_ATTRS} stroke="#d97706" stroke-width="2">` +
-      '<path d="M3.5 9.8h3.2L12 6.2v11.6L6.7 14.2H3.5z"/>' +
-      '<path d="M15.6 9.4a4 4 0 0 1 0 5.2"/>' +
-      '<path d="M18.2 7a7.6 7.6 0 0 1 0 10"/>' +
-      '</svg>'
-  },
-  {
-    className: 'data-head-icon',
-    // 2×2 网格：学习数据卡标题
-    svg:
-      `<svg ${SVG_ATTRS} stroke="#ffffff" stroke-width="2.4">` +
-      '<rect x="3.4" y="3.4" width="7" height="7" rx="2.2"/>' +
-      '<rect x="13.6" y="3.4" width="7" height="7" rx="2.2"/>' +
-      '<rect x="3.4" y="13.6" width="7" height="7" rx="2.2"/>' +
-      '<rect x="13.6" y="13.6" width="7" height="7" rx="2.2"/>' +
-      '</svg>'
-  },
-  {
-    className: 'metric-icon-done',
-    // 对勾圆圈：已完成
-    svg:
-      `<svg ${SVG_ATTRS} stroke="#17b26a" stroke-width="2">` +
-      '<circle cx="12" cy="12" r="9"/>' +
-      '<polyline points="7.8 12.3 10.7 15.2 16.2 9.4"/>' +
-      '</svg>'
-  },
-  {
-    className: 'metric-icon-wrong',
-    // 叉号圆圈：错题
-    svg:
-      `<svg ${SVG_ATTRS} stroke="#f04438" stroke-width="2">` +
-      '<circle cx="12" cy="12" r="9"/>' +
-      '<line x1="9.2" y1="9.2" x2="14.8" y2="14.8"/>' +
-      '<line x1="14.8" y1="9.2" x2="9.2" y2="14.8"/>' +
-      '</svg>'
-  },
-  {
-    className: 'metric-icon-accuracy',
-    // 百分号圆圈：正确率
-    svg:
-      `<svg ${SVG_ATTRS} stroke="#f79009" stroke-width="2">` +
-      '<circle cx="12" cy="12" r="9"/>' +
-      '<line x1="9" y1="15" x2="15" y2="9"/>' +
-      '<circle cx="9.6" cy="9.6" r="1.6" fill="#f79009" stroke="none"/>' +
-      '<circle cx="14.4" cy="14.4" r="1.6" fill="#f79009" stroke="none"/>' +
-      '</svg>'
-  },
-  {
-    className: 'quote-mark',
-    // 双引号：每日一句。实心填充，作为视觉标记而非可点按钮
-    svg:
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#f79009" stroke="none">' +
-      '<path d="M9.4 5.6C6.4 7 4.6 9.6 4.6 12.8c0 3 1.8 5 4.2 5 1.9 0 3.3-1.4 3.3-3.3 0-1.8-1.3-3.1-3.1-3.1-.3 0-.6 0-.9.1.3-1.7 1.4-3.2 2.9-4.2L9.4 5.6z"/>' +
-      '<path d="M19 5.6c-3 1.4-4.8 4-4.8 7.2 0 3 1.8 5 4.2 5 1.9 0 3.3-1.4 3.3-3.3 0-1.8-1.3-3.1-3.1-3.1-.3 0-.6 0-.9.1.3-1.7 1.4-3.2 2.9-4.2L19 5.6z"/>' +
-      '</svg>'
-  },
-  {
-    className: 'metric-icon-time',
-    // 时钟：学习时长
-    svg:
-      `<svg ${SVG_ATTRS} stroke="#2b7ffc" stroke-width="2">` +
-      '<circle cx="12" cy="12" r="9"/>' +
-      '<polyline points="12 6.8 12 12.4 16 14.6"/>' +
-      '</svg>'
-  }
-]
+  { className: 'calendar-icon', artwork: '<g stroke="#1D4ED8" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M9 15h6m-3-3v6"/></g>' },
+  { className: 'day-noon', artwork: sun },
+  { className: 'day-afternoon', artwork: '<g transform="scale(.83)">' + sun + '</g><path d="M9 21a3 3 0 0 1 0-6 5.4 5.4 0 0 1 10.4-.4A3.2 3.2 0 1 1 20 21Z" fill="white" stroke="#ABCFFF"/>' },
+  { className: 'day-evening', artwork: moon }
+].map(({ className, artwork }) => ({ className, svg: '<svg ' + SVG_ATTRS + '>' + artwork + '</svg>' }))
+
+// 首页和「我的」学习入口共用光源、落影和画布。
+function entrySvg([light, base], artwork) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <defs>
+      <linearGradient id="tile" x1="12%" x2="80%" y1="0%" y2="100%">
+        <stop stop-color="${light}"/><stop offset="1" stop-color="${base}"/>
+      </linearGradient>
+      <linearGradient id="edge" x2="0" y2="1">
+        <stop stop-color="white" stop-opacity=".82"/><stop offset="1" stop-color="white" stop-opacity=".1"/>
+      </linearGradient>
+      <radialGradient id="shadow">
+        <stop stop-color="${base}" stop-opacity=".32"/><stop offset="1" stop-color="${base}" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <ellipse cx="48" cy="85" rx="46" ry="9" fill="url(#shadow)"/>
+    ${artwork}
+  </svg>`.replace(/>\s+</g, '><')
+}
+
+function entryIcon(name, artwork) {
+  return { className: 'entry-icon-' + name, svg: entrySvg(homeEntryColors[name], artwork) }
+}
+
+ICONS.push(
+  entryIcon('recent', `
+    <g transform="rotate(-7 42 47)">
+      <rect x="15" y="13" width="59" height="71" rx="12" fill="#DD8127"/>
+      <rect x="15" y="10" width="59" height="71" rx="12" fill="url(#tile)"/>
+      <path d="M17 31V22a10 10 0 0 1 10-10h35" stroke="url(#edge)" stroke-width="2"/>
+      <rect x="24" y="23" width="41" height="45" rx="6" fill="#FFFDF8"/>
+      <path d="M31 34h26M31 43h17m-17 9h9" stroke="#FFBD46" stroke-width="4"/>
+      <rect x="31" y="5" width="27" height="12" rx="4" fill="#F09A24"/>
+      <path d="M36 8h17" stroke="#FFE69F" stroke-width="2"/>
+    </g>
+    <circle cx="64" cy="67" r="21" fill="#AC5300" opacity=".2"/>
+    <circle cx="66" cy="64" r="21" fill="#F29724"/>
+    <circle cx="66" cy="64" r="17" fill="white"/>
+    <path d="M66 54v10l8 4" stroke="#E88716" stroke-width="4.5"/>
+  `),
+  entryIcon('mock', `
+    <g transform="rotate(9 48 50)">
+      <path d="M48 10v10m21 6 6-7" stroke="#305ACD" stroke-width="8"/>
+      <rect x="35" y="3" width="26" height="11" rx="4.5" fill="url(#tile)"/>
+      <path d="M40 5h15" stroke="#DBF3FF" stroke-width="2"/>
+      <rect x="67" y="14" width="19" height="8" rx="3.5" transform="rotate(42 76 18)" fill="url(#tile)"/>
+      <circle cx="48" cy="53" r="35" fill="#2856CC"/>
+      <circle cx="48" cy="50" r="35" fill="url(#tile)"/>
+      <path d="M17.5 39A32.5 32.5 0 0 1 46 17.6" stroke="url(#edge)" stroke-width="2.5"/>
+      <circle cx="48" cy="50" r="25" fill="white"/>
+      <path d="M48 30v4m16 16h4M48 66v4M28 50h4" stroke="#A4C5FF" stroke-width="4"/>
+      <path d="M48 50 58 36" stroke="#3965EB" stroke-width="5"/>
+      <circle cx="48" cy="50" r="5.8" fill="#FFBC40" stroke="white" stroke-width="1.6"/>
+    </g>
+  `),
+  entryIcon('wrong', `
+    <g transform="rotate(-8 49 47)">
+      <rect x="19" y="14" width="63" height="71" rx="12" fill="#CE3046"/>
+      <rect x="20" y="11" width="60" height="69" rx="10" fill="white"/>
+      <path d="M55 79h11v12l-5.5-4-5.5 4Z" fill="#FFBC43"/>
+      <rect x="18" y="7" width="61" height="69" rx="11" fill="url(#tile)"/>
+      <path d="M21 23v-5q0-8 9-8h34" stroke="url(#edge)" stroke-width="2.2"/>
+      <path d="M29 17v48" stroke="#C62F42" stroke-opacity=".34" stroke-width="2"/>
+      <path d="M12 27h12m-12 15h12M12 57h12" stroke="#CA3A43" stroke-width="8"/>
+      <path d="M11 25h12m-12 15h12M11 55h12" stroke="white" stroke-width="6"/>
+      <circle cx="53" cy="41" r="18" fill="white"/>
+      <path d="m46 34 14 14m0-14L46 48" stroke="#F04D53" stroke-width="5.5"/>
+    </g>
+  `),
+  entryIcon('favorite', `
+    <g transform="rotate(-5 48 51)">
+      <path d="M10 28a8 8 0 0 1 8-8h19c5 0 7 7 12 7h30a8 8 0 0 1 8 8v33a10 10 0 0 1-10 10H20a10 10 0 0 1-10-10Z" fill="#525DD6"/>
+      <rect x="20" y="29" width="59" height="35" rx="5" transform="rotate(10 50 46)" fill="#BCC9FF"/>
+      <rect x="16" y="33" width="63" height="34" rx="5" fill="white"/>
+      <path d="M21 80c-6 0-9-3-10-9L7 49a8 8 0 0 1 8-10h66c6 0 9 4 8 10l-3 22c-1 6-4 9-10 9Z" fill="url(#tile)"/>
+      <path d="M11 52c-1-6 0-10 6-10h54" stroke="url(#edge)" stroke-width="2.4"/>
+      <path d="m48 43 5.4 10.2 11.4 2-8.2 8.2 1.7 11.1L48 69.4l-10.3 5.1 1.7-11.1-8.2-8.2 11.4-2Z" fill="#FFC343" stroke="white" stroke-width="4"/>
+    </g>
+  `)
+)
 
 function toDataUri(svg) {
   return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`
@@ -154,4 +171,5 @@ function main() {
   console.log(`\n已写入 ${path.relative(process.cwd(), WXSS_PATH)}，共 ${ICONS.length} 个图标`)
 }
 
-main()
+if (require.main === module) main()
+module.exports = { entrySvg }
