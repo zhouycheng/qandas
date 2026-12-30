@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -52,7 +53,8 @@ def main():
         if alias:
             args += ['--network-alias', alias]
         if port:
-            args += ['-p', port]
+            for mapping in ([port] if isinstance(port, str) else port):
+                args += ['-p', mapping]
         if hardened:
             args += ['--user', '101:101', '--cap-drop', 'ALL', '--read-only', '--security-opt', 'no-new-privileges:true']
             for directory in ('/etc/nginx/conf.d', '/var/cache/nginx', '/var/run'):
@@ -330,32 +332,37 @@ def main():
                      .replace('http://127.0.0.1:18083', f'http://{ip(45)}:8080')
                      .replace('/etc/letsencrypt/live/qanda.zhoust.cn/fullchain.pem', '/fixture/ca.pem')
                      .replace('/etc/letsencrypt/live/qanda.zhoust.cn/privkey.pem', '/fixture/key.pem'))
-        start('edge-site', app, site_conf, ip(47), port='127.0.0.1:38194:80',
+        start('edge-site', app, site_conf, ip(47), port=('127.0.0.1:38194:80', '127.0.0.1:38195:443'),
               files={certificate: '/fixture/ca.pem', key: '/fixture/key.pem'})
-        for _ in range(20):
-            try:
-                with urllib.request.urlopen('http://127.0.0.1:38194/', timeout=2) as response:
-                    if response.status == 200:
-                        break
-            except Exception:
-                time.sleep(0.5)
-        else:
-            raise AssertionError('Host nginx site did not start')
         docker('exec', names[-1], 'nginx', '-t')
 
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
 
-        opener = urllib.request.build_opener(NoRedirect)
-        def fetch(path):
+        tls_context = ssl._create_unverified_context()
+        opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=tls_context))
+        def fetch(path, https=True):
+            base = 'https://127.0.0.1:38195' if https else 'http://127.0.0.1:38194'
             try:
-                with opener.open('http://127.0.0.1:38194' + path, timeout=5) as response:
+                with opener.open(base + path, timeout=5) as response:
                     return response.status, dict(response.headers), response.read().decode()
             except urllib.error.HTTPError as error:
                 with error:
                     return error.code, dict(error.headers), error.read().decode()
 
+        for _ in range(20):
+            try:
+                if fetch('/')[0] == 200:
+                    break
+            except Exception:
+                pass
+            time.sleep(0.5)
+        else:
+            raise AssertionError('Host nginx site did not start')
+
+        code, headers, _ = fetch('/admin', https=False)
+        assert code == 301 and headers.get('Location', '') == 'https://127.0.0.1/admin', (code, headers)
         code, headers, body = fetch('/admin')
         assert code == 301 and headers.get('Location', '').endswith('/admin/'), (code, headers)
         code, _, body = fetch('/admin/')
