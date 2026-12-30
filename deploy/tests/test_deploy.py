@@ -140,6 +140,37 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('COPY deploy/admin-web.conf /etc/nginx/templates/default.conf.template', admin_dockerfile)
         self.assertNotIn('qanda.mcp.gateway="true"', admin_dockerfile)
 
+    def test_dockerignore_includes_frontend_dockerfile_inputs(self):
+        import fnmatch
+        rules = (Path(__file__).parents[2] / '.dockerignore').read_text().splitlines()
+
+        def included(path):
+            keep = False
+            for rule in rules:
+                if not rule.strip() or rule.startswith('#'):
+                    continue
+                pattern = rule[1:] if rule.startswith('!') else rule
+                pattern = pattern.rstrip('/')
+                if fnmatch.fnmatchcase(path, pattern) or path.startswith(pattern + '/'):
+                    keep = rule.startswith('!')
+            return keep
+
+        for needed in ('deploy/web.conf', 'deploy/web.Dockerfile', 'deploy/admin-web.conf', 'deploy/admin-web.Dockerfile',
+                       'apps/web/dist/index.html', 'apps/admin/dist/index.html'):
+            with self.subTest(path=needed):
+                self.assertTrue(included(needed), needed)
+        self.assertFalse(included('deploy/deployctl.py'))
+        self.assertFalse(included('apps/api/src/Main.java'))
+
+    def test_reconcile_accepts_optional_component_argument(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(sys, 'argv', ['qanda-deployctl', 'reconcile', 'admin']), \
+             patch.object(deploy, 'STATE', Path(directory)), patch.object(deploy, 'protected'), \
+             patch.object(deploy, 'node_role', return_value='frontend'), patch('os.geteuid', return_value=0), \
+             patch.object(deploy, 'reconcile') as reconcile:
+            deploy.main()
+            self.assertEqual(reconcile.call_count, 1)
+
     def test_initialization_failure_leaves_current_app_running(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(deploy, 'STATE', Path(directory)), \
              patch.object(deploy, 'preflight'), patch.object(deploy, 'run'), patch.object(deploy, 'assets'), \
