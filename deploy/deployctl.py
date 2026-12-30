@@ -674,8 +674,10 @@ def main():
     if action in ('containers', 'logs', 'shell', 'restart'):
         debug(action, sys.argv[2:])
         return
-    if action == 'reconcile' and len(sys.argv) == 2:
-        for comp in tuple(FRONTEND_COMPONENTS) if node_role() == 'frontend' else (None,):
+    if action == 'reconcile' and len(sys.argv) in (2, 3):
+        comps = ([resolve_component(sys.argv[2])] if len(sys.argv) == 3
+                 else (list(FRONTEND_COMPONENTS) if node_role() == 'frontend' else [None]))
+        for comp in comps:
             with component_scope(comp):
                 reconcile()
         return

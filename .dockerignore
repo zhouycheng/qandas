@@ -3,8 +3,13 @@
 deploy/*
 !deploy/web.conf
 !deploy/web.Dockerfile
+!deploy/admin-web.conf
+!deploy/admin-web.Dockerfile
 !apps/
 apps/*
+!apps/web/
+apps/web/*
+!apps/web/dist/
 !apps/admin/
 apps/admin/*
 !apps/admin/dist/
