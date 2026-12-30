@@ -43,7 +43,7 @@ if test "${1:-}" != --control-only; then
     python3 "$qanda_source_dir/configure-production-env.py" --validate
   fi
 fi
-install -d -o root -g root -m 0755 /srv/qanda/web-assets /usr/local/lib/qanda
+install -d -o root -g root -m 0755 /srv/qanda/web-assets /srv/qanda/admin-web-assets /usr/local/lib/qanda
 install -d -o root -g root -m 0700 /var/lib/qanda-deploy /etc/qanda
 install -m 0644 "$qanda_source_dir"/compose.*.yml "$qanda_source_dir"/prometheus.yml /srv/qanda/
 install -m 0644 "$qanda_source_dir"/../apps/api/monitoring/{rabbitmq-plugins,sync-rules.yml} /srv/qanda/
@@ -77,6 +77,28 @@ install -d -o root -g root -m 0755 /etc/ssh/qanda-authorized-keys
 if ! test -s /etc/qanda/ssh_host_ed25519_key; then ssh-keygen -q -t ed25519 -N '' -f /etc/qanda/ssh_host_ed25519_key; fi
 install -m 0440 "$qanda_source_dir/qanda-deploy.sudoers" /etc/sudoers.d/qanda-deploy
 visudo -cf /etc/sudoers.d/qanda-deploy
+if test "${1:-}" != --control-only && test "$qanda_node_role" = frontend; then
+  python3 - <<'PY'
+import shutil, subprocess, time
+from pathlib import Path
+active = subprocess.run(['systemctl', 'is-active', 'qanda-release.service'],
+                        capture_output=True, text=True).stdout.strip()
+if active in ('active', 'activating'):
+    raise SystemExit('A legacy frontend release is still running; wait for it to finish before upgrading')
+state = Path('/var/lib/qanda-deploy')
+archive = state / ('legacy-frontend-state-' + time.strftime('%Y%m%d%H%M%S'))
+moved = False
+for name in ('current.json', 'previous.json', 'desired.json', 'operation.json', 'release.log', 'lock', 'diagnostic.txt'):
+    src = state / name
+    if src.exists() and not src.is_symlink():
+        if not moved:
+            archive.mkdir(mode=0o700, parents=True, exist_ok=True)
+            moved = True
+        shutil.move(str(src), str(archive / name))
+if moved:
+    print('Archived legacy frontend release state to ' + str(archive))
+PY
+fi
 python3 /usr/local/sbin/qanda-deployctl reconcile
 systemctl daemon-reload
 if test "$qanda_node_role" != combined; then

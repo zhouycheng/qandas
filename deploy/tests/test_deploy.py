@@ -20,9 +20,12 @@ def release(character='a'):
 class ReleaseTests(unittest.TestCase):
 
     def test_node_roles_select_only_the_owned_services(self):
-        for role, expected in [('frontend', ('web',)), ('backend', ('api', 'worker', 'monitor', 'bank-mcp')), ('combined', deploy.SERVICES)]:
+        for role, expected in [('frontend', ('web', 'admin')), ('backend', ('api', 'worker', 'monitor', 'bank-mcp')), ('combined', deploy.SERVICES)]:
             with self.subTest(role=role), patch.object(deploy, 'node_role', return_value=role):
                 self.assertEqual(deploy.services(), expected)
+        with patch.object(deploy, 'node_role', return_value='frontend'):
+            self.assertEqual(deploy.services(component='web'), ('web',))
+            self.assertEqual(deploy.services(component='admin'), ('admin',))
 
     def test_mcp_image_is_scoped_to_backend_releases(self):
         images = dict(release(), mcp='sha256:' + 'c' * 64)
@@ -34,7 +37,7 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 deploy.validate_release({**backend, 'mcp': 'latest'})
         with patch.object(deploy, 'node_role', return_value='frontend'), self.assertRaises(ValueError):
-            deploy.validate_release({k: v for k, v in images.items() if k != 'backend'})
+            deploy.validate_release({k: v for k, v in images.items() if k != 'backend'}, component='web')
 
     def test_topology_rejects_shell_syntax_and_arbitrary_users(self):
         good = {k: {'server': 'server-a', 'admin_user': 'ubuntu'} for k in ('frontend', 'backend')}
@@ -53,6 +56,89 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             deploy.validate_release({**release(), 'command': 'arbitrary'})
 
+
+    def test_frontend_components_have_separate_image_keys_state_and_units(self):
+        with patch.object(deploy, 'node_role', return_value='frontend'):
+            for comp in ('web', 'admin'):
+                value = {'revision': 'a' * 40, comp: 'sha256:' + 'b' * 64}
+                self.assertEqual(deploy.validate_release(value, component=comp), value)
+                with self.assertRaises(ValueError):
+                    deploy.validate_release(value, component='admin' if comp == 'web' else 'web')
+            with self.assertRaises(ValueError):
+                deploy.validate_release({'revision': 'a' * 40, 'web': 'sha256:' + 'b' * 64})
+            with self.assertRaises(ValueError):
+                deploy.resolve_component('other')
+            self.assertEqual(deploy.unit_name('web'), 'qanda-release-web')
+            self.assertEqual(deploy.unit_name('admin'), 'qanda-release-admin')
+            self.assertEqual(deploy.state_dir('web'), deploy.STATE / 'components' / 'web')
+            self.assertEqual(deploy.state_dir('admin'), deploy.STATE / 'components' / 'admin')
+            self.assertNotEqual(deploy.request_path('web'), deploy.request_path('admin'))
+
+    def test_frontend_component_image_labels_are_verified(self):
+        labels = {'org.opencontainers.image.source': 'https://github.com/zhouycheng/qandas',
+                  'org.opencontainers.image.revision': 'a' * 40, 'qanda.role': 'frontend', 'qanda.component': 'admin'}
+        with patch.object(deploy, 'node_role', return_value='frontend'), \
+                patch.object(deploy, 'image_labels', return_value=labels):
+            deploy.require_image_labels('sha256:' + 'b' * 64, 'a' * 40, component='admin')
+            with self.assertRaisesRegex(RuntimeError, 'component'):
+                deploy.require_image_labels('sha256:' + 'b' * 64, 'a' * 40, component='web')
+
+    def test_frontend_components_deploy_and_roll_back_independently(self):
+        for component, image_key in (('web', 'web'), ('admin', 'admin')):
+            for fail in (False, True):
+                with self.subTest(component=component, fail=fail), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    current_value = {'revision': 'a' * 40, image_key: 'sha256:' + 'a' * 64}
+                    next_value = {'revision': 'b' * 40, image_key: 'sha256:' + 'b' * 64}
+                    (root / 'components' / component).mkdir(parents=True)
+                    deploy.atomic(root / 'components' / component / 'current.json', current_value)
+                    compose_calls = []
+                    def compose(release, *args):
+                        compose_calls.append(args)
+                        return ''
+                    effects = [RuntimeError('health failed'), None] if fail else [None] * 6
+                    with patch.object(deploy, 'STATE', root), patch.object(deploy, 'node_role', return_value='frontend'), \
+                            patch.object(deploy, 'tailnet_image', return_value='project-network-image'), \
+                            patch.object(deploy, 'preflight'), patch.object(deploy, 'run'), patch.object(deploy, 'assets'), \
+                            patch.object(deploy, 'activate'), patch.object(deploy, 'health', side_effect=effects), \
+                            patch.object(deploy, 'compose', side_effect=compose), \
+                            patch.object(deploy, 'ensure_local_images'), patch.object(deploy.time, 'sleep'):
+                        if fail:
+                            with self.assertRaisesRegex(RuntimeError, 'health failed'):
+                                deploy.apply({'release': next_value, 'action': 'deploy', 'component': component})
+                        else:
+                            deploy.apply({'release': next_value, 'action': 'deploy', 'component': component})
+                    other = 'admin' if component == 'web' else 'web'
+                    self.assertFalse((root / 'components' / other / 'current.json').exists())
+                    self.assertTrue(all(args[0] != 'stop' or args == ('stop', '--timeout', '120', image_key)
+                                        for args in compose_calls), compose_calls)
+                    stored = deploy.read(root / 'components' / component / 'current.json')
+                    self.assertEqual(stored, current_value if fail else next_value)
+
+    def test_web_and_admin_routing_ports_assets_and_images_match(self):
+        root = Path(__file__).parents[1]
+        compose_text = (root / 'compose.application.yml').read_text()
+        admin_block = compose_text.split('\n  admin:\n', 1)[1].split('\nnetworks:', 1)[0]
+        web_block = compose_text.split('\n  web:\n', 1)[1].split('\n  admin:\n', 1)[0]
+        self.assertIn('127.0.0.1:18083:8080', web_block)
+        self.assertIn('/srv/qanda/web-assets:/srv/qanda-assets:ro', web_block)
+        self.assertIn('${ADMIN_IMAGE:?digest required}', admin_block)
+        self.assertIn('127.0.0.1:18084:8080', admin_block)
+        self.assertIn('/srv/qanda/admin-web-assets:/srv/qanda-assets:ro', admin_block)
+
+        site = (root / 'nginx-site.conf').read_text()
+        self.assertIn('location ^~ /admin/', site)
+        self.assertIn('proxy_pass http://127.0.0.1:18084/;', site)
+        self.assertIn('location = /agent-authorize { return 302 /admin/agent-authorize$is_args$args; }', site)
+        self.assertIn('proxy_pass http://127.0.0.1:18083;', site)
+
+        web_dockerfile = (root / 'web.Dockerfile').read_text()
+        admin_dockerfile = (root / 'admin-web.Dockerfile').read_text()
+        self.assertIn('COPY apps/web/dist/ /usr/share/nginx/html/', web_dockerfile)
+        self.assertIn('LABEL qanda.mcp.gateway="true"', web_dockerfile)
+        self.assertIn('COPY apps/admin/dist/ /usr/share/nginx/html/', admin_dockerfile)
+        self.assertIn('COPY deploy/admin-web.conf /etc/nginx/templates/default.conf.template', admin_dockerfile)
+        self.assertNotIn('qanda.mcp.gateway="true"', admin_dockerfile)
 
     def test_initialization_failure_leaves_current_app_running(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(deploy, 'STATE', Path(directory)), \

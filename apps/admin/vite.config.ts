@@ -6,6 +6,7 @@ export default defineConfig(({ mode }) => {
   const target = env.QANDA_GATEWAY_PROXY_TARGET || env.QANDA_API_PROXY_TARGET || 'http://127.0.0.1:8083'
   const mcp = env.QANDA_MCP_PROXY_TARGET
   return {
+    base: '/admin/',
     plugins: [react()],
     optimizeDeps: { include: ['@qanda/content-format'] },
     build: { commonjsOptions: { include: [/node_modules/, /packages\/content-format\/dist/] } },

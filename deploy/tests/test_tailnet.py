@@ -82,14 +82,14 @@ class TailnetTests(unittest.TestCase):
 
     def test_selected_deployment_never_contacts_the_other_owner(self):
         with tempfile.NamedTemporaryFile() as summary, patch.dict('os.environ', {
-            'DEPLOY_TARGETS': json.dumps(topology()), 'DEPLOY_NODE': 'frontend',
+            'DEPLOY_TARGETS': json.dumps(topology()), 'DEPLOY_NODE': 'frontend', 'DEPLOY_COMPONENT': 'web',
             'OPERATION': 'deploy', 'GITHUB_STEP_SUMMARY': summary.name,
             'DEPLOY_SSH_KEY': 'isolated-test-key', 'DEPLOY_SSH_KNOWN_HOSTS': 'isolated-host-key',
-        }), patch.object(dispatch, 'remote', return_value={'current': None, 'role': 'frontend', 'source_build_protocol': 1, 'mcp_release_protocol': 1}) as remote, \
+        }, clear=True), patch.object(dispatch, 'remote', return_value={'current': None, 'role': 'frontend', 'component': 'web', 'source_build_protocol': 1, 'mcp_release_protocol': 1}) as remote, \
                 patch.object(dispatch, 'execute', return_value={'operation': {'phase': 'complete'}, 'current': {'revision': 'a' * 40}}) as execute:
             dispatch.main()
-            remote.assert_called_once_with('100.64.0.10', 'status', ssh=ANY)
-            execute.assert_called_once_with('100.64.0.10', 'deploy', ssh=ANY)
+            remote.assert_called_once_with('100.64.0.10', 'status', ssh=ANY, component='web')
+            execute.assert_called_once_with('100.64.0.10', 'deploy', ssh=ANY, component='web')
             command = remote.call_args.kwargs['ssh']
             self.assertIn('-C', command)
             self.assertIn('StrictHostKeyChecking=yes', command)
@@ -105,8 +105,8 @@ class TailnetTests(unittest.TestCase):
                 patch.object(dispatch, 'execute', return_value={
                     'operation': {'phase': 'complete'}, 'current': {'revision': 'a' * 40}}) as execute:
             dispatch.main()
-        remote.assert_called_once_with('100.64.0.11', 'status', ssh=ANY)
-        execute.assert_called_once_with('100.64.0.11', 'deploy', ssh=ANY)
+        remote.assert_called_once_with('100.64.0.11', 'status', ssh=ANY, component='')
+        execute.assert_called_once_with('100.64.0.11', 'deploy', ssh=ANY, component='')
 
     def test_wrong_management_role_never_starts_a_release(self):
         with patch.dict('os.environ', {'DEPLOY_TARGETS': json.dumps(topology()), 'DEPLOY_NODE': 'backend',
@@ -117,18 +117,39 @@ class TailnetTests(unittest.TestCase):
         execute.assert_not_called()
 
     def test_connection_check_reads_only_status_and_never_starts_a_release(self):
-        for role in ('frontend', 'backend'):
-            with self.subTest(role=role), tempfile.NamedTemporaryFile() as summary, patch.dict('os.environ', {
+        for role, component in (('frontend', 'admin'), ('backend', '')):
+            with self.subTest(role=role, component=component), tempfile.NamedTemporaryFile() as summary, patch.dict('os.environ', {
                 'DEPLOY_TARGETS': json.dumps(topology()), 'DEPLOY_NODE': role, 'OPERATION': 'check',
+                **({'DEPLOY_COMPONENT': component} if component else {}),
                 'GITHUB_STEP_SUMMARY': summary.name, 'DEPLOY_SSH_KEY': 'isolated-test-key',
                 'DEPLOY_SSH_KNOWN_HOSTS': 'isolated-host-key',
-            }), patch.object(dispatch, 'remote', return_value={'role': role, 'current': None, 'operation': None, 'source_build_protocol': 1, 'mcp_release_protocol': 1}) as remote, \
+            }, clear=True), patch.object(dispatch, 'remote', return_value={'role': role, 'component': component or None, 'current': None, 'operation': None, 'source_build_protocol': 1, 'mcp_release_protocol': 1}) as remote, \
                     patch.object(dispatch, 'execute') as execute:
                 dispatch.main()
                 execute.assert_not_called()
                 self.assertEqual(remote.call_count, 1)
                 self.assertEqual(remote.call_args.args[1], 'status')
                 self.assertIn('connection verified', Path(summary.name).read_text())
+
+    def test_frontend_dispatch_rejects_missing_component_or_unupgraded_server(self):
+        base = {'DEPLOY_TARGETS': json.dumps(topology()), 'DEPLOY_NODE': 'frontend',
+                'OPERATION': 'deploy', 'DEPLOY_SSH_KEY': 'isolated-test-key', 'DEPLOY_SSH_KNOWN_HOSTS': 'isolated-host-key'}
+        with tempfile.NamedTemporaryFile() as summary:
+            for extra in ({}, {'DEPLOY_COMPONENT': 'backend'}):
+                with patch.dict('os.environ', {**base, **extra}, clear=True), patch.object(dispatch, 'remote') as remote:
+                    with self.assertRaises(ValueError):
+                        dispatch.main()
+                    remote.assert_not_called()
+            with patch.dict('os.environ', {**base, 'DEPLOY_COMPONENT': 'web', 'GITHUB_STEP_SUMMARY': summary.name}, clear=True), \
+                    patch.object(dispatch, 'remote', return_value={'role': 'frontend', 'current': None, 'operation': None,
+                                                                  'source_build_protocol': 1, 'mcp_release_protocol': 1}):
+                with self.assertRaisesRegex(ValueError, 'multi-component'):
+                    dispatch.main()
+        with patch.dict('os.environ', {'DEPLOY_TARGETS': json.dumps(topology()), 'DEPLOY_NODE': 'backend',
+                                      'DEPLOY_COMPONENT': 'web', 'OPERATION': 'deploy',
+                                      'DEPLOY_SSH_KEY': 'k', 'DEPLOY_SSH_KNOWN_HOSTS': 'h'}, clear=True):
+            with self.assertRaises(ValueError):
+                dispatch.main()
 
     def test_tailnet_identity_and_routing_are_verified(self):
         status = {'BackendState': 'Running', 'TailscaleIPs': ['100.64.0.11'], 'Self': {'Tags': ['tag:qanda-backend']}}
@@ -159,6 +180,15 @@ class TailnetTests(unittest.TestCase):
             for identity in ({}, {'UserID': 123, 'Tags': ['tag:qanda-frontend']}):
                 with patch.object(deployctl, 'tailnet_compose', return_value=json.dumps({**status, 'Self': identity})), self.assertRaises(RuntimeError):
                     deployctl.check_tailnet_identity({})
+
+    def test_sudoers_grants_exact_component_arguments_without_wildcards(self):
+        line = (DEPLOY / 'qanda-deploy.sudoers').read_text().splitlines()
+        deploy_lines = [row for row in line if row.startswith('qanda-deploy ')]
+        self.assertEqual(len(deploy_lines), 1)
+        self.assertNotIn('*', deploy_lines[0])
+        for action in ('deploy', 'rollback', 'status', 'release-logs'):
+            for comp in ('web', 'admin'):
+                self.assertIn(f'/usr/local/sbin/qanda-deployctl {action} {comp}', deploy_lines[0])
 
     def test_each_owner_policy_exposes_only_the_restricted_operations_port(self):
         policies = {kind: json.loads((DEPLOY / f'tailnet-{kind}-policy.example.json').read_text())

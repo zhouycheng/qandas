@@ -37,7 +37,7 @@ pnpm --dir apps/web build
 
 ### 管理端
 
-管理端在 `apps/admin` 执行 `pnpm install`、`pnpm dev`。默认端口 5174，使用同源 `/api/v1`。本地代理默认连接 Compose gateway 的 8083 端口，自定义网关端口通过 `QANDA_GATEWAY_PROXY_TARGET` 指定。该网关同时路由 api 与 monitor。运行 `integration.py admin` 时会自动使用联调环境网关。原先通过 `QANDA_API_PROXY_TARGET` 指定地址的环境，请将网关地址配置为 `QANDA_GATEWAY_PROXY_TARGET`。账号由后端初始化，配置和凭据保存在忽略文件或仓库外。
+管理端在 `apps/admin` 执行 `pnpm install`、`pnpm dev`。默认端口 5174，本地访问路径为 `http://127.0.0.1:5174/admin/`（`base` 与路由 `basename` 均为 `/admin`），使用同源 `/api/v1`。本地代理默认连接 Compose gateway 的 8083 端口，自定义网关端口通过 `QANDA_GATEWAY_PROXY_TARGET` 指定。该网关同时路由 api 与 monitor。运行 `integration.py admin` 时会自动使用联调环境网关。原先通过 `QANDA_API_PROXY_TARGET` 指定地址的环境，请将网关地址配置为 `QANDA_GATEWAY_PROXY_TARGET`。账号由后端初始化，配置和凭据保存在忽略文件或仓库外。
 
 ### 微信小程序
 

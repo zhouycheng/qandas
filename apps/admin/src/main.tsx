@@ -23,7 +23,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <ConfigProvider componentConfig={{ Table: { border: false } }} tablePagination={{ hideOnSinglePage: true, showTotal: true, size: 'small' }}>
       <QueryClientProvider client={queryClient}>
         <GatewayProvider gateway={gateway}>
-          <BrowserRouter>
+          <BrowserRouter basename={import.meta.env.BASE_URL}>
             <App />
           </BrowserRouter>
         </GatewayProvider>

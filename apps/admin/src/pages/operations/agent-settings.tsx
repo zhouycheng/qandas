@@ -2,6 +2,7 @@ import { Alert, Button, Empty, Modal, Space, Typography } from '@arco-design/web
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useAdminGateway } from '../../gateways/gateway-context'
 import { formatDate } from '../../lib/format'
+import { basePath } from '../../lib/base-path'
 
 const labels: Record<string, string> = { 'banks:read': '读取和导出题库', 'banks:write': '编辑草稿、导入题目', 'banks:publish': '发布、下架、归档和编辑线上题库',
   'catalog:read': '读取院系与课程',
@@ -46,7 +47,7 @@ export function AgentSettings({ consent = false }: { consent?: boolean }) {
       <h3>申请权限</h3><ul className="agent-scopes">{scope.split(' ').map(s => <li key={s}>{labels[s] || s}</li>)}</ul>
       {invalid && list.data && <Alert type="error" content="授权请求的资源、客户端或权限无效" />}
       <Space><Button type="primary" disabled={invalid} loading={authorize.isPending} onClick={() => authorize.mutate()}>同意授权</Button>
-        <Button href="/security">取消</Button></Space>
+        <Button href={basePath('/security')}>取消</Button></Space>
     </> : <>
       {list.isPending && <p role="status">正在读取授权记录…</p>}
       {list.data && <><div className="agent-endpoint"><h3>MCP 地址</h3>{list.data.resource

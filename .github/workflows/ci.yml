@@ -8,7 +8,7 @@ on:
       scope:
         type: string
         default: all
-        description: Verify all clients or one deployment node (backend or frontend)
+        description: Verify all clients or one deployment target (backend, frontend, admin, or web)
 permissions:
   contents: read
 jobs:
@@ -27,7 +27,7 @@ jobs:
         with:
           version: '11.25.0'
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
-        if: inputs.scope != 'frontend'
+        if: "contains(fromJson('[\"all\",\"backend\"]'), inputs.scope || 'all')"
         with:
           distribution: temurin
           java-version: '21'
@@ -37,7 +37,7 @@ jobs:
         env:
           BUILD_SCOPE: ${{ inputs.scope || 'all' }}
         run: |
-          case "$BUILD_SCOPE" in all|backend|frontend) ;; *) exit 1 ;; esac
+          case "$BUILD_SCOPE" in all|backend|frontend|admin|web) ;; *) exit 1 ;; esac
           python3 -m unittest discover -s deploy/tests -v
           python3 -m unittest discover -s apps/api/scripts -p '*_test.py' -v
           python3 -m unittest discover -s tests/capacity -p 'test_*.py' -v
@@ -51,13 +51,13 @@ jobs:
           pnpm --dir apps/admin install --frozen-lockfile
           node apps/admin/scripts/build-bank-skills.mjs
       - name: Verify shared content and admin
-        if: inputs.scope != 'backend'
+        if: "contains(fromJson('[\"all\",\"frontend\",\"admin\"]'), inputs.scope || 'all')"
         run: |
           npm --prefix packages/content-format test
           pnpm --dir apps/admin test
           pnpm --dir apps/admin build
       - name: Verify student web app
-        if: inputs.scope != 'backend'
+        if: "contains(fromJson('[\"all\",\"frontend\",\"web\"]'), inputs.scope || 'all')"
         run: |
           pnpm --dir apps/web install --frozen-lockfile
           pnpm --dir apps/web test
@@ -67,7 +67,7 @@ jobs:
           pnpm --dir apps/mcp install --frozen-lockfile
           pnpm --dir apps/mcp test
       - name: Verify mini program logic
-        if: inputs.scope != 'backend' && inputs.scope != 'frontend'
+        if: "contains(fromJson('[\"all\"]'), inputs.scope || 'all')"
         shell: bash
         run: |
           npm --prefix apps/miniapp ci
@@ -76,7 +76,7 @@ jobs:
             echo '::notice::Official WeChat compiler checks were skipped; native compilation is a separate verification.'
           fi
       - name: Verify backend and package the tested JAR
-        if: inputs.scope != 'frontend'
+        if: "contains(fromJson('[\"all\",\"backend\"]'), inputs.scope || 'all')"
         env:
           QANDA_MCP_ACCEPTANCE: '1'
         run: |
@@ -87,7 +87,7 @@ jobs:
           apps/api/acceptance/upgrade/verify.sh
           sudo python3 deploy/tests/db_admin_integration.py
       - name: Verify the packaged backend image
-        if: inputs.scope != 'frontend'
+        if: "contains(fromJson('[\"all\",\"backend\"]'), inputs.scope || 'all')"
         run: |
           docker build -t qanda-backend-ci:${{ github.sha }} apps/api
           docker build -f apps/mcp/Dockerfile -t qanda-mcp-ci:${{ github.sha }} .
@@ -102,7 +102,7 @@ jobs:
           fi
           sudo python3 deploy/tests/operations_integration.py
       - name: Create verified artifact manifest
-        if: github.event_name == 'workflow_dispatch' && inputs.scope != 'frontend' && vars.QANDA_PREPARE_INFRA == 'true'
+        if: github.event_name == 'workflow_dispatch' && contains(fromJson('["all","backend"]'), inputs.scope || 'all') && vars.QANDA_PREPARE_INFRA == 'true'
         env:
           BUILD_SCOPE: ${{ inputs.scope || 'all' }}
         run: |
@@ -112,7 +112,7 @@ jobs:
           cd release
           find backend web -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - name: Prepare offline infrastructure images
-        if: github.event_name == 'workflow_dispatch' && inputs.scope != 'frontend' && vars.QANDA_PREPARE_INFRA == 'true'
+        if: github.event_name == 'workflow_dispatch' && contains(fromJson('["all","backend"]'), inputs.scope || 'all') && vars.QANDA_PREPARE_INFRA == 'true'
         run: |
           set -euo pipefail
           images=(postgres:17.6-alpine rabbitmq:4.2.5-management redis:8.10.3-alpine prom/prometheus:v3.5.0 nginx:1.28-alpine)
@@ -121,7 +121,7 @@ jobs:
           cd release
           sha256sum infrastructure.tar.gz >> SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'workflow_dispatch' && inputs.scope != 'frontend' && vars.QANDA_PREPARE_INFRA == 'true'
+        if: github.event_name == 'workflow_dispatch' && contains(fromJson('["all","backend"]'), inputs.scope || 'all') && vars.QANDA_PREPARE_INFRA == 'true'
         with:
           name: verified-release-${{ github.sha }}
           path: release/
