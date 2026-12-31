@@ -4,5 +4,7 @@
   "navigationBarTextStyle": "black",
   "backgroundColor": "#FFFFFF",
   "backgroundTextStyle": "dark",
-  "usingComponents": {}
+  "usingComponents": {
+    "profile-setup-sheet": "/components/profile-setup-sheet/index"
+  }
 }

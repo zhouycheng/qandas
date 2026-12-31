@@ -1,0 +1,81 @@
+@import "../../styles/controls.wxss";
+
+.setup-intro {
+  margin: 0 0 20rpx;
+  font-size: var(--font-secondary);
+  line-height: var(--leading-secondary);
+  color: var(--text-sub);
+}
+
+button.avatar-button[size="mini"] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 144rpx;
+  height: 144rpx;
+  min-width: 144rpx;
+  max-width: 144rpx;
+  margin: 8rpx auto 12rpx;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  overflow: visible;
+}
+.avatar-button::after { border: none; }
+.avatar-img { width: 100%; height: 100%; border-radius: 50%; }
+.avatar-placeholder { font-size: 48rpx; line-height: 1; color: var(--brand); }
+.avatar-edit {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 44rpx;
+  height: 44rpx;
+  border: 4rpx solid var(--card);
+  border-radius: 50%;
+  background: var(--brand);
+  pointer-events: none;
+}
+.avatar-edit-icon {
+  width: 24rpx;
+  height: 24rpx;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 20 4-1L20 7l-3-3L5 16zM14 7l3 3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.avatar-hover { opacity: .7; }
+
+.avatar-tip {
+  text-align: center;
+  font-size: var(--font-secondary);
+  line-height: var(--leading-secondary);
+  color: var(--text-sub);
+}
+
+.field-block { margin-top: 28rpx; }
+.field-label {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: var(--font-body);
+  line-height: var(--leading-body);
+  font-weight: 500;
+  color: var(--text-main);
+}
+.nickname-box { border-radius: var(--radius-control); background: var(--page-bg); }
+.nickname-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  padding: 0 12px;
+  font-size: var(--font-body);
+  font-weight: 400;
+  color: var(--text-main);
+}
+.nickname-placeholder { color: var(--text-sub); font-size: var(--font-secondary); }
+
+.setup-footer { display: flex; flex-direction: column; align-items: stretch; }
+.skip-button.q-button { margin-top: 8rpx; width: 100%; }

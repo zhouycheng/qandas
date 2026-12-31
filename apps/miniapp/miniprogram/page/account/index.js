@@ -2,6 +2,7 @@ const navigation = require('../../utils/navigation.js')
 const { withPageLifecycle } = require('../../utils/page-lifecycle.js')
 const { AccountViewModel } = require('../../viewmodels/account-viewmodel.js')
 const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
+const { prepareAvatarImage } = require('../../utils/avatar-image.js')
 Page(withPageLifecycle({
   data: AccountViewModel.getInitialData(),
 
@@ -45,20 +46,15 @@ Page(withPageLifecycle({
     const token = this.viewModel.readAuth().token
     const selection = this._avatarSelection = (this._avatarSelection || 0) + 1
     const current = () => !this._pageUnloaded && selection === this._avatarSelection && token === this.viewModel.readAuth().token
-    const fail = title => { if (current()) { this.setData({ avatarPreparing: false }); wx.showToast({ title, icon: 'none' }) } }
     this.setData({ avatarPreparing: true })
-    wx.compressImage({ src: tempPath, quality: 80, compressedWidth: 160, compressedHeight: 160,
-      success: image => wx.getFileSystemManager().readFile({ filePath: image.tempFilePath, encoding: 'base64',
-        success: file => {
-          if (!current()) return
-          const data = file.data
-          const type = typeof data === 'string' && (data.startsWith('/9j/') ? 'jpeg' : data.startsWith('iVBORw0KGgo') ? 'png' : '')
-          if (!type || data.length > 87384) { fail('头像过大或格式不支持，请重新选择'); return }
-          const avatar = `data:image/${type};base64,${data}`
-          this.applyViewModelResult(this.viewModel.setField('avatarUrl', avatar))
-          this.setData({ 'draft.avatarUrl': avatar, avatarPreparing: false })
-        }, fail: () => fail('头像读取失败，请重新选择')
-      }), fail: () => fail('头像处理失败，请重新选择')
+    prepareAvatarImage(tempPath, current).then(avatar => {
+      if (!current()) return
+      this.applyViewModelResult(this.viewModel.setField('avatarUrl', avatar))
+      this.setData({ 'draft.avatarUrl': avatar, avatarPreparing: false })
+    }, error => {
+      if (!current() || !error || !error.message) return
+      this.setData({ avatarPreparing: false })
+      wx.showToast({ title: error.message, icon: 'none' })
     })
   },
 

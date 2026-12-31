@@ -2,12 +2,15 @@ const navigation = require('../../utils/navigation.js')
 const { withPageLifecycle } = require('../../utils/page-lifecycle.js')
 const { LoginViewModel } = require('../../viewmodels/login-viewmodel.js')
 const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
+const authRepository = require('../../repositories/auth-repository.js')
+const remote = require('../../repositories/remote-data-repository.js')
+const { shouldPromptProfileSetup, markProfileSetupSkipped } = require('../../utils/profile-setup.js')
 // hideLoading 之后立刻 showToast 会被吞掉，留一帧再弹
 const cooldown = require('../../utils/cooldown.js')
 const TOAST_DELAY = 120
 
 Page(withPageLifecycle({
-  data: Object.assign(LoginViewModel.getInitialData(), cooldown.getInitialCooldownData(), { codeSent: false }),
+  data: Object.assign(LoginViewModel.getInitialData(), cooldown.getInitialCooldownData(), { codeSent: false, profileSetupVisible: false }),
 
   onLoad(options) {
     const query = options || {}
@@ -64,7 +67,7 @@ Page(withPageLifecycle({
     })
   },
   onHide() { cooldown.stop(this) },
-  onUnload() { cooldown.stop(this) },
+  onUnload() { this._pendingBack = null; cooldown.stop(this) },
   handleEmailInput(e) {
     const previousEmail = this.viewModel.fields.email.trim().toLowerCase()
     const result = this.viewModel.setField('email', e.detail.value)
@@ -171,6 +174,11 @@ Page(withPageLifecycle({
     }
 
     if (command.type === 'back') {
+      if (this.shouldOfferProfileSetup()) {
+        this._pendingBack = command
+        this.setData({ profileSetupVisible: true })
+        return
+      }
       this.finishBack(command.title)
       return
     }
@@ -191,6 +199,27 @@ Page(withPageLifecycle({
         })
       }
     }
+  },
+
+  shouldOfferProfileSetup() {
+    const store = this.cooldownStore
+    const auth = authRepository.getAuth(store)
+    const cached = remote.getProfile(store)
+    const nickname = cached ? cached.nickname : auth.nickname
+    return shouldPromptProfileSetup({ loggedIn: auth.loggedIn, userId: auth.userId, nickname }, store)
+  },
+
+  handleProfileSetupComplete(e) {
+    if (this._pageUnloaded) return
+    const detail = e && e.detail || {}
+    if (!detail.saved) {
+      const auth = authRepository.getAuth(this.cooldownStore)
+      markProfileSetupSkipped(this.cooldownStore, auth.userId)
+    }
+    const command = this._pendingBack
+    this._pendingBack = null
+    this.setData({ profileSetupVisible: false })
+    if (command) this.finishBack(command.title)
   },
 
   /**
