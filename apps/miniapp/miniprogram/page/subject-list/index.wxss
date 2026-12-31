@@ -84,7 +84,8 @@ page, .home-page { background: var(--page-bg); }
   position: relative;
   padding: 28rpx 32rpx 272rpx;
   padding-bottom: calc(272rpx + env(safe-area-inset-bottom));
-  margin-top: -16rpx;
+  /* 上移 48rpx 使 40rpx 圆角完全落在封面插画内闭合，圆角外缺口只透出插画本身，不露底色白边。 */
+  margin-top: -48rpx;
   border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
   background: var(--page-bg);
 }
@@ -159,7 +160,8 @@ page, .home-page { background: var(--page-bg); }
 .exam-scene { padding-top: 22px; }
 .owl-eyes, .exam-cover, .exam-veil {
   position: absolute;
-  bottom: 0;
+  /* 图片微抬 6rpx（3px）让画面略上移；底边仍盖住 sheet 圆角缺口下沿，圆角外不露底色。 */
+  bottom: 6rpx;
   left: 0;
   width: 100%;
   height: 350rpx;
