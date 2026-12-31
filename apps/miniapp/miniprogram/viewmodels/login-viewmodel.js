@@ -47,7 +47,7 @@ class LoginViewModel extends AuthFormViewModel {
      * wx.login 必然异步，所以这里固定返回 Promise。
      */
     wechatLogin() {
-        if (!this.fields.agreed) return Promise.resolve({ data: this.buildData(), command: { type: 'toast', title: '请阅读并同意用户协议和隐私政策' } });
+        if (!this.fields.agreed) return Promise.resolve({ data: this.buildData(), command: { type: 'confirm-agreement', provider: 'wechat' } });
         if (this.submitting) {
             return Promise.resolve({ data: this.buildData() });
         }

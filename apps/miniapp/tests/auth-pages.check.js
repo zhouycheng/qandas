@@ -100,6 +100,82 @@ async function main() {
   finishSend({ ok: true, cooldown: 60 }); await oldSend
   assert.equal(loginPage.data.codeSent, false, '旧邮箱的迟到发送结果不显示提示')
   assert.equal(loginPage.data.cooldown, 0)
+
+  // 微信登录未勾选协议：弹层内展示《用户协议》和《隐私政策》全文；同意后自动勾选并继续登录，取消/关闭/切后台保持不变
+  const { AGREEMENT_TEXT, PRIVACY_TEXT } = require('../miniprogram/utils/legal-content.js')
+  const loginJson = JSON.parse(fs.readFileSync(path.join(root, 'page/login/index.json'), 'utf8'))
+  const loginJs = fs.readFileSync(path.join(root, 'page/login/index.js'), 'utf8')
+  assert(loginJson.usingComponents['bottom-sheet'], '登录页声明 bottom-sheet 组件')
+  assert(page.includes('title="用户协议与隐私政策"') && page.includes('fixed-footer="{{true}}"'))
+  assert(page.includes('bind:close="handleAgreementCancel"'))
+  assert(page.includes('bindtap="handleAgreementCancel"') && page.includes('bindtap="handleAgreementConfirm"'))
+  assert(page.includes('{{agreementText}}') && page.includes('{{privacyText}}'), '弹层正文渲染两份协议全文')
+  assert(!loginJs.includes('wx.showModal'), '协议确认不再使用系统 wx.showModal')
+  assert.equal(definition.data.agreementSheetVisible, false)
+  assert.equal(definition.data.agreementText, AGREEMENT_TEXT)
+  assert.equal(definition.data.privacyText, PRIVACY_TEXT)
+  assert(AGREEMENT_TEXT.length > 500 && PRIVACY_TEXT.length > 500)
+
+  const realShowLoading = wx.showLoading, realHideLoading = wx.hideLoading, realShowModal = wx.showModal
+  let wechatAttempts = 0
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+  try {
+    wx.showLoading = () => {}
+    wx.hideLoading = () => {}
+    global.wx.showModal = () => { throw new Error('协议确认不应调用 wx.showModal') }
+    const agreementVm = new LoginViewModel({
+      storage: memory(),
+      repository: {
+        login: () => {
+          wechatAttempts += 1
+          return Promise.resolve({ ok: false, reason: '模拟微信登录返回' })
+        }
+      }
+    })
+    const agreementPage = Object.assign({}, definition, {
+      data: structuredClone(definition.data),
+      viewModel: agreementVm,
+      cooldownStore: memory(),
+      setData(patch) { Object.assign(this.data, patch) }
+    })
+
+    agreementPage.handleWechatTap()
+    await wait(180)
+    assert.equal(agreementPage.data.agreementSheetVisible, true, '未勾选点击微信登录打开协议正文弹层')
+    assert.equal(agreementPage.data.agreed, false)
+    assert.equal(wechatAttempts, 0, '弹层打开时尚未发起微信登录')
+
+    agreementPage.handleAgreementCancel()
+    assert.equal(agreementPage.data.agreementSheetVisible, false, '取消关闭协议弹层')
+    assert.equal(agreementPage.data.agreed, false, '取消后 checkbox 保持未勾选')
+    assert.equal(wechatAttempts, 0, '取消后不发起微信登录')
+
+    agreementPage.handleWechatTap()
+    await wait(180)
+    assert.equal(agreementPage.data.agreementSheetVisible, true)
+    agreementPage.onHide()
+    assert.equal(agreementPage.data.agreementSheetVisible, false, '页面隐藏时自动关闭协议弹层')
+    agreementPage.handleAgreementConfirm()
+    assert.equal(agreementPage.data.agreed, false, '弹层已关闭时确认事件不生效')
+    assert.equal(wechatAttempts, 0)
+
+    agreementPage.handleWechatTap()
+    await wait(180)
+    agreementPage.handleAgreementConfirm()
+    assert.equal(agreementPage.data.agreementSheetVisible, false, '同意后关闭协议弹层')
+    assert.equal(agreementPage.data.agreed, true, '同意后自动勾选 checkbox')
+    assert.equal(agreementVm.fields.agreed, true)
+    assert.notEqual(agreementPage.data.errorField, 'agreed', '同意后清除协议勾选错误态')
+    assert.equal(wechatAttempts, 1, '同意后自动继续微信登录')
+    await wait(180)
+    assert.equal(wechatAttempts, 1, '协议同意后不重复发起微信登录')
+  } finally {
+    wx.showLoading = realShowLoading
+    wx.hideLoading = realHideLoading
+    if (realShowModal === undefined) delete global.wx.showModal
+    else global.wx.showModal = realShowModal
+  }
+
   delete global.wx
   gateway.resetAuthGateway()
   console.log('登录表单通过：首次邮箱、协议、并发提交、失败重试、凭据不持久化与协议入口')

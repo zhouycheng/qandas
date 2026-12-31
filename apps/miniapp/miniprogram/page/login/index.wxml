@@ -105,3 +105,34 @@
 
   <profile-setup-sheet visible="{{profileSetupVisible}}" bind:complete="handleProfileSetupComplete" />
 </view>
+
+<bottom-sheet visible="{{agreementSheetVisible}}" title="用户协议与隐私政策" fixed-footer="{{true}}" bind:close="handleAgreementCancel">
+  <view class="agreement-sheet-intro">请阅读以下协议全文。点击「同意」即表示你已阅读并同意《用户协议》和《隐私政策》，将自动勾选协议并继续微信登录。</view>
+
+  <view class="agreement-section">
+    <text class="agreement-section-title">用户协议</text>
+    <text class="agreement-sheet-text" user-select>{{agreementText}}</text>
+  </view>
+
+  <view class="agreement-section">
+    <text class="agreement-section-title">隐私政策</text>
+    <text class="agreement-sheet-text" user-select>{{privacyText}}</text>
+  </view>
+
+  <view slot="footer" class="agreement-footer">
+    <button
+      class="q-button"
+      bindtap="handleAgreementCancel"
+      hover-class="q-button-hover"
+      hover-start-time="0"
+      hover-stay-time="80"
+    >取消</button>
+    <button
+      class="q-button q-button--primary"
+      bindtap="handleAgreementConfirm"
+      hover-class="q-button-hover"
+      hover-start-time="0"
+      hover-stay-time="80"
+    >同意</button>
+  </view>
+</bottom-sheet>

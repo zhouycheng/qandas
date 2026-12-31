@@ -5,6 +5,7 @@
   "backgroundColor": "#FFFFFF",
   "backgroundTextStyle": "dark",
   "usingComponents": {
+    "bottom-sheet": "/components/bottom-sheet/index",
     "profile-setup-sheet": "/components/profile-setup-sheet/index"
   }
 }

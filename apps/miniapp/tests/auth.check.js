@@ -151,7 +151,7 @@ async function checkLoginViewModel() {
   assert('验证码不保存', !JSON.stringify(storage.raw).includes('123456'))
   authGateway.setAuthGateway({ login: () => ({ ok: true, userId: 'wx9', token: 'wx-token' }) })
   const wechat = new LoginViewModel({ storage: createMemoryStorage() })
-  assert('微信登录需要协议', (await wechat.wechatLogin()).command.type === 'toast')
+  assert('微信登录未勾选协议时请求确认弹窗', (await wechat.wechatLogin()).command.type === 'confirm-agreement' && !wechat.fields.agreed)
   global.wx = { login: input => input.success({ code: 'fresh-code' }) }
   wechat.toggleAgreed()
   assert('微信首次登录直接返回', (await wechat.wechatLogin()).command.type === 'back')

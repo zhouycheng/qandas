@@ -124,3 +124,46 @@
 .brand-name { font-size: var(--font-metric); line-height: var(--leading-metric); }
 .login-submit { margin-top: var(--space-lg); }
 .wechat-btn { margin-top: var(--space-md); }
+
+/* 协议确认弹层：正文独立滚动，底部操作固定在 footer 插槽 */
+.agreement-sheet-intro {
+  margin-bottom: 24rpx;
+  color: var(--text-sub);
+  font-size: var(--font-secondary);
+  line-height: var(--leading-secondary);
+}
+
+.agreement-section + .agreement-section {
+  margin-top: 32rpx;
+  padding-top: 28rpx;
+  border-top: 1rpx solid var(--line);
+}
+
+.agreement-section-title {
+  display: block;
+  margin-bottom: 16rpx;
+  color: var(--text-main);
+  font-size: var(--font-title);
+  line-height: var(--leading-title);
+  font-weight: 600;
+}
+
+.agreement-sheet-text {
+  display: block;
+  color: var(--text-main);
+  font-size: var(--font-body);
+  line-height: var(--leading-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.agreement-footer {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.agreement-footer .q-button {
+  flex: 1;
+}
