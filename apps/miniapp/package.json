@@ -1,6 +1,6 @@
 {
   "name": "qanda-miniapp",
-  "version": "1.0.0",
+  "version": "1.3.1",
   "private": true,
   "scripts": {
     "test": "node scripts/check.cjs",

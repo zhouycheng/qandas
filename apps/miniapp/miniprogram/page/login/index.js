@@ -2,12 +2,22 @@ const navigation = require('../../utils/navigation.js')
 const { withPageLifecycle } = require('../../utils/page-lifecycle.js')
 const { LoginViewModel } = require('../../viewmodels/login-viewmodel.js')
 const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
+const authRepository = require('../../repositories/auth-repository.js')
+const remote = require('../../repositories/remote-data-repository.js')
+const { shouldPromptProfileSetup, markProfileSetupSkipped } = require('../../utils/profile-setup.js')
+const { AGREEMENT_TEXT, PRIVACY_TEXT } = require('../../utils/legal-content.js')
 // hideLoading 之后立刻 showToast 会被吞掉，留一帧再弹
 const cooldown = require('../../utils/cooldown.js')
 const TOAST_DELAY = 120
 
 Page(withPageLifecycle({
-  data: Object.assign(LoginViewModel.getInitialData(), cooldown.getInitialCooldownData(), { codeSent: false }),
+  data: Object.assign(LoginViewModel.getInitialData(), cooldown.getInitialCooldownData(), {
+    codeSent: false,
+    profileSetupVisible: false,
+    agreementSheetVisible: false,
+    agreementText: AGREEMENT_TEXT,
+    privacyText: PRIVACY_TEXT
+  }),
 
   onLoad(options) {
     const query = options || {}
@@ -63,8 +73,11 @@ Page(withPageLifecycle({
       if (email === this.viewModel.fields.email.trim().toLowerCase()) this.applyViewModelResult(result)
     })
   },
-  onHide() { cooldown.stop(this) },
-  onUnload() { cooldown.stop(this) },
+  onHide() {
+    cooldown.stop(this)
+    if (this.data.agreementSheetVisible) this.setData({ agreementSheetVisible: false })
+  },
+  onUnload() { this._pendingBack = null; cooldown.stop(this) },
   handleEmailInput(e) {
     const previousEmail = this.viewModel.fields.email.trim().toLowerCase()
     const result = this.viewModel.setField('email', e.detail.value)
@@ -88,6 +101,18 @@ Page(withPageLifecycle({
 
   handleToggleAgreed() {
     this.syncForm(this.viewModel.toggleAgreed())
+  },
+
+  handleAgreementCancel() {
+    if (this._pageUnloaded || !this.data.agreementSheetVisible) return
+    this.setData({ agreementSheetVisible: false })
+  },
+
+  handleAgreementConfirm() {
+    if (this._pageUnloaded || !this.data.agreementSheetVisible || this.busy) return
+    this.setData({ agreementSheetVisible: false })
+    this.applyViewModelResult(this.viewModel.setField('agreed', true))
+    this.runAuth(() => this.viewModel.wechatLogin(), '登录中')
   },
 
   handleLoginTap() {
@@ -161,6 +186,11 @@ Page(withPageLifecycle({
     }
 
     if (command.type === 'cooldown') { this.setData({ codeSent: true }); cooldown.begin(this, command.seconds, { storage: this.cooldownStore, purpose: 'login', email: this.viewModel.fields.email }); wx.showToast({ title: command.title, icon: 'none' }); return }
+    if (command.type === 'confirm-agreement') {
+      if (this._pageUnloaded || this.data.agreementSheetVisible) return
+      this.setData({ agreementSheetVisible: true })
+      return
+    }
     if (command.type === 'toast') {
       wx.showToast({
         title: command.title || '操作完成',
@@ -171,6 +201,11 @@ Page(withPageLifecycle({
     }
 
     if (command.type === 'back') {
+      if (this.shouldOfferProfileSetup()) {
+        this._pendingBack = command
+        this.setData({ profileSetupVisible: true })
+        return
+      }
       this.finishBack(command.title)
       return
     }
@@ -191,6 +226,27 @@ Page(withPageLifecycle({
         })
       }
     }
+  },
+
+  shouldOfferProfileSetup() {
+    const store = this.cooldownStore
+    const auth = authRepository.getAuth(store)
+    const cached = remote.getProfile(store)
+    const nickname = cached ? cached.nickname : auth.nickname
+    return shouldPromptProfileSetup({ loggedIn: auth.loggedIn, userId: auth.userId, nickname }, store)
+  },
+
+  handleProfileSetupComplete(e) {
+    if (this._pageUnloaded) return
+    const detail = e && e.detail || {}
+    if (!detail.saved) {
+      const auth = authRepository.getAuth(this.cooldownStore)
+      markProfileSetupSkipped(this.cooldownStore, auth.userId)
+    }
+    const command = this._pendingBack
+    this._pendingBack = null
+    this.setData({ profileSetupVisible: false })
+    if (command) this.finishBack(command.title)
   },
 
   /**

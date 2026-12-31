@@ -10,7 +10,7 @@ const { createHeartbeat } = require('./repositories/activity-heartbeat.js')
 
 App({
   globalData: {
-    version: '1.0.0',
+    version: '1.3.1',
     // 题库是 tabBar 页面，而 switchTab 不支持 query 参数，
     // 因此首页点科目时先把 subjectId 暂存在这里，由题库页 onShow 时取走。
     pendingSubjectId: '',
