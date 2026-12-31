@@ -1,6 +1,6 @@
 # 小程序页面加载与状态管理
 
-核对日期：2026-11-15。应用与接口合同版本为 `1.0.0`。路由使用微信原生 API，共享资源使用 `mobx-miniprogram@6.12.3` 和 `mobx-miniprogram-bindings@7.0.1`。锁定版本及 npm 构建入口见 `apps/miniapp/package.json`。
+核对日期：2026-11-15。应用版本为 `1.3.1`，接口合同版本为 `1.0.0`。路由使用微信原生 API，共享资源使用 `mobx-miniprogram@6.12.3` 和 `mobx-miniprogram-bindings@7.0.1`。锁定版本及 npm 构建入口见 `apps/miniapp/package.json`。
 
 ## 页面加载矩阵
 
