@@ -1,7 +1,12 @@
 const { AccountViewModel } = require('../../viewmodels/account-viewmodel.js')
 const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
-const { prepareAvatarImage } = require('../../utils/avatar-image.js')
+const { prepareAvatarImage } = require('../../utils/profile-rules.js')
 const remote = require('../../repositories/remote-data-repository.js')
+
+function hasProfileVersion(storage) {
+  const profile = remote.getProfile(storage)
+  return !!profile && profile.version != null
+}
 
 Component({
   properties: {
@@ -11,7 +16,8 @@ Component({
     draft: { nickname: '', avatarUrl: '' },
     avatarPreparing: false,
     saving: false,
-    ready: false
+    ready: false,
+    loadFailed: false
   },
   lifetimes: {
     attached() {
@@ -40,24 +46,30 @@ Component({
     },
     openSession() {
       const vm = this.ensureVm()
-      const session = this._session = (this._session || 0) + 1
+      this._session = (this._session || 0) + 1
       this._finished = false
       this._saving = false
-      const cached = !!remote.getProfile(vm.storage)
-      this.setData({ saving: false, avatarPreparing: false, ready: cached })
       const initial = vm.load()
-      if (initial && initial.data && initial.data.draft) this.setData({ draft: initial.data.draft })
-      vm.refreshRemote({ force: !cached }).then(result => {
-        if (!this.data.visible || session !== this._session) return
-        this.setData({ ready: true })
-        if (result && result.data && result.data.draft) this.setData({ draft: result.data.draft })
-      }).catch(error => {
-        if (!this.data.visible || session !== this._session) return
-        if (!cached) {
-          this.setData({ ready: false })
-          wx.showToast({ title: (error && error.message) || '资料加载失败，可暂时跳过', icon: 'none' })
-        }
-      })
+      this.setData({ saving: false, avatarPreparing: false, draft: initial.data.draft })
+      this.refreshProfile()
+    },
+    refreshProfile() {
+      const vm = this.ensureVm()
+      const session = this._session
+      const cached = hasProfileVersion(vm.storage)
+      this.setData({ ready: cached, loadFailed: false })
+      const apply = result => {
+        if (!this.data.visible || this._finished || session !== this._session) return
+        // 刷新失败也可能返回已完成的 Promise，保存需要仓储中实际存在的资料版本。
+        const ready = hasProfileVersion(vm.storage)
+        const patch = { ready, loadFailed: !ready }
+        if (ready && result && result.data && result.data.draft) patch.draft = result.data.draft
+        this.setData(patch)
+      }
+      return vm.refreshRemote({ force: !cached }).then(apply, () => apply())
+    },
+    handleRetryTap() {
+      if (this.data.visible && this.data.loadFailed) return this.refreshProfile()
     },
     handleChooseAvatar(e) {
       const tempPath = e.detail && e.detail.avatarUrl
@@ -68,7 +80,7 @@ Component({
       const selection = this._avatarSelection = (this._avatarSelection || 0) + 1
       const current = () => this.data.visible && session === this._session && selection === this._avatarSelection && token === vm.readAuth().token
       this.setData({ avatarPreparing: true })
-      prepareAvatarImage(tempPath, current).then(avatar => {
+      prepareAvatarImage(wx, tempPath, current).then(avatar => {
         if (!current()) return
         vm.setField('avatarUrl', avatar)
         this.setData({ 'draft.avatarUrl': avatar, avatarPreparing: false })

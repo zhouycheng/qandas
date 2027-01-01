@@ -1,7 +1,7 @@
 @import "../../styles/list-page.wxss";
 @import "../../styles/settings-detail.wxss";
 
-button.avatar-button[size="mini"] {
+.profile-avatar.avatar-button {
   position: relative;
   display: flex;
   align-items: center;
