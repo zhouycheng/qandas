@@ -1,4 +1,6 @@
 const KEY = 'qandaCatalogFilters'
+// 旧版在第一次展示时就写入已读，不能把它当成用户主动确认。
+const GUIDE_KEY = 'qandaCatalogGuideAcknowledged'
 const GRADES = ['不选年级', '大一', '大二', '大三', '大四', '已毕业']
 const NO_COLLEGE = { id: '', name: '不选学院' }
 const NO_MAJOR = { id: '', name: '不选专业' }
@@ -34,6 +36,14 @@ function toggleState(storage) {
   const previous = normalize(stored.previous)
   const active = hasSelection(current)
   return { enabled: active || hasSelection(previous), restoring: !active && hasSelection(previous) }
+}
+function shouldShowGuide(storage) {
+  try { return storage.get(GUIDE_KEY) !== true }
+  catch (_) { return true }
+}
+function acknowledgeGuide(storage) {
+  try { storage.set(GUIDE_KEY, true); return true }
+  catch (_) { return false }
 }
 function query(storage) {
   const value = read(storage)
@@ -80,4 +90,4 @@ async function options(storage) {
   }
   return { colleges: [NO_COLLEGE].concat(colleges.data), majors: [NO_MAJOR].concat(majors), value, invalid }
 }
-module.exports = { KEY, GRADES, NO_COLLEGE, NO_MAJOR, matches, visiblePage, read, query, save, toggle, toggleState, options }
+module.exports = { KEY, GRADES, NO_COLLEGE, NO_MAJOR, matches, visiblePage, read, query, save, toggle, toggleState, options, shouldShowGuide, acknowledgeGuide }

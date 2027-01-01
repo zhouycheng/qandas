@@ -26,7 +26,7 @@ page { background: var(--card); }
   color: var(--text-main);
   font-weight: 600;
 }
-.filter-reset, .search-cancel, .more-link {
+.filter-reset, .search-cancel, .more-link, .guide-entry {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -77,6 +77,71 @@ page { background: var(--card); }
   color: var(--text-sub);
   text-align: center;
 }
+
+.guide-entry { gap: var(--space-xs); white-space: nowrap; }
+.guide-help {
+  width: 14px;
+  height: 14px;
+  line-height: 12px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  text-align: center;
+  font-weight: 600;
+}
+.filter-select.guided { color: var(--brand); font-weight: 600; }
+.filter-guide {
+  position: relative;
+  margin: 0 0 var(--space-md);
+  padding: var(--space-sm) var(--space-md) var(--space-xs);
+  border-radius: var(--radius-card);
+  color: var(--practice-body);
+  background: var(--brand-soft);
+  font-size: var(--font-secondary);
+  line-height: var(--leading-secondary);
+}
+.filter-guide::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background: var(--brand-soft);
+  transform: rotate(45deg);
+}
+.guide-step-1::before { left: calc(16.67% - 10rpx); }
+.guide-step-3::before { left: calc(83.33% + 10rpx); }
+.guide-step-4::before { display: none; }
+.guide-head, .guide-progress, .guide-actions { display: flex; align-items: center; white-space: nowrap; }
+.guide-head { justify-content: space-between; }
+.guide-progress { gap: var(--space-xs); color: var(--brand-dark); font-weight: 500; }
+.guide-progress text { margin-left: var(--space-xs); }
+.guide-segment { width: 14px; height: 4px; background: var(--practice-ring); border-radius: 2px; }
+.guide-segment.filled { background: var(--brand); }
+.guide-title {
+  color: var(--text-main);
+  font-size: var(--font-body);
+  line-height: var(--leading-body);
+  font-weight: 600;
+}
+.guide-copy { margin-top: var(--space-xs); min-height: calc(2 * var(--leading-secondary)); }
+/* 翻页留在右侧，最后一步也不把确认操作挪到原来的翻页位置。 */
+.guide-actions { gap: 12px; }
+.guide-actions .q-button { flex: none; margin: 0; padding: 0; border: 0; min-width: 56px; }
+.guide-actions .guide-ack { margin-right: auto; color: var(--practice-body); }
+.guide-label {
+  padding: 6px 14px;
+  border-radius: var(--radius-tag);
+  background: var(--card);
+  font-weight: 500;
+}
+.guide-primary .guide-label {
+  color: var(--card);
+  background: var(--brand);
+}
+.guide-actions .guide-next[disabled] { color: var(--text-disabled); background: transparent; }
+.guide-next[disabled] .guide-label { background: var(--disabled-bg); }
 
 /* 左栏只选科目。独立的搜索视口保留两栏滚动位置。 */
 .catalog-content { position: relative; flex: 1; min-height: 0; }
