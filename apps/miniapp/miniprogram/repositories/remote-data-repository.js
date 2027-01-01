@@ -199,6 +199,8 @@ function invalidateFeedbackSummary(storage) { bind(storage); cache.invalidate('f
 async function refreshAnnouncementList(storage, options) {
   const identity = authRepository.getAuth(storage).token
   if (!identity) return
+  // 每次进入首页都核对当前可见版本，其他首页资源继续用自己的缓存。
+  if (options && options.forceAnnouncements) options = { ...options, force: true }
   const first = await refreshAnnouncements(storage, options)
   if (!first || authRepository.getAuth(storage).token !== identity) return
   for (let page = 2; (page - 1) * 20 < first.total; page++) {

@@ -116,16 +116,17 @@ Page(withPageLifecycle({
     if (!auth.loggedIn) this.announcementCheckedUser = ''
     if (auth.loggedIn && auth.userId !== this.announcementCheckedUser) {
       const check = this.announcementCheck = { token: auth.token, ready: false }
+      settings.forceAnnouncements = true
       settings.onAnnouncementsReady = () => {
         if (this.announcementCheck !== check) return
         check.ready = true
-        this.openUnreadAnnouncement()
+        this.openPendingAnnouncement()
       }
     }
     return Promise.all([this.applyViewModelResult(this.viewModel.refreshRemote(settings)), this.loadRecentChoices(options), group && group.refresh(false)])
   },
 
-  onForegroundReady() { this.openUnreadAnnouncement() },
+  onForegroundReady() { this.openPendingAnnouncement() },
 
   async loadRecentChoices(options) {
     const revision = this.recentRevision = (this.recentRevision || 0) + 1
@@ -313,6 +314,7 @@ Page(withPageLifecycle({
     this._homeHidden = true
     this.skyColor = ''
     this.announcementCheck = null
+    this.announcementCheckedUser = ''
     this.handleSearchClose()
     this.setData({ selectedAnnouncement: null })
     this.recentRevision = (this.recentRevision || 0) + 1
@@ -347,7 +349,7 @@ Page(withPageLifecycle({
 
   // ---------- 公告 ----------
 
-  openUnreadAnnouncement() {
+  openPendingAnnouncement() {
     const check = this.announcementCheck
     if (!check || !check.ready || !this._viewReady || this._homeHidden || this._pageUnloaded) return
     this.announcementCheck = null
@@ -359,11 +361,21 @@ Page(withPageLifecycle({
     this.applyViewModelResult(this.viewModel.openAnnouncement())
   },
 
-  handleAnnouncementContentReady(e) {
+  currentAnnouncement(e) {
     const item = this.data.selectedAnnouncement
     if (!item || this._homeHidden || this._pageUnloaded || !this.data.announcementSheetVisible) return
     if (item.readKey !== e.currentTarget.dataset.key || this.announcementOwner !== this.viewModel.repository.getAuth(this.viewModel.storage).token) return
-    this.applyViewModelResult(this.viewModel.markAnnouncementRead(item))
+    return item
+  },
+
+  handleAnnouncementContentReady(e) {
+    const item = this.currentAnnouncement(e)
+    if (item && item.unread) this.applyViewModelResult(this.viewModel.markAnnouncementRead(item))
+  },
+
+  handleAnnouncementAcknowledge(e) {
+    const item = this.currentAnnouncement(e)
+    if (item) this.applyViewModelResult(this.viewModel.acknowledgeAnnouncement(item))
   },
 
   handleAnnouncementTap() {

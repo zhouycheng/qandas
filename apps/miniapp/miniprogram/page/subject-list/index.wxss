@@ -705,5 +705,5 @@ page, .home-page { background: var(--page-bg); }
 .notice-body { --content-font: var(--font-family); display: block; font-size: var(--font-body); line-height: 1.65; color: var(--text-main); }
 .notice-title { display: block; color: var(--text-main); font-size: var(--font-title); font-weight: 600; line-height: var(--leading-title); overflow-wrap: anywhere; }
 .notice-date { display: block; margin: 4px 0 12px; color: var(--text-sub); font-size: var(--font-secondary); }
-.notice-actions { display: flex; gap: var(--space-md); margin-top: var(--space-lg); }
+.notice-actions { display: flex; gap: var(--space-lg); }
 .notice-actions .q-button { flex: 1; padding: 8px; }
