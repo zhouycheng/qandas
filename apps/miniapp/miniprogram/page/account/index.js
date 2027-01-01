@@ -2,7 +2,7 @@ const navigation = require('../../utils/navigation.js')
 const { withPageLifecycle } = require('../../utils/page-lifecycle.js')
 const { AccountViewModel } = require('../../viewmodels/account-viewmodel.js')
 const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
-const { prepareAvatarImage } = require('../../utils/avatar-image.js')
+const { prepareAvatarImage } = require('../../utils/profile-rules.js')
 Page(withPageLifecycle({
   data: AccountViewModel.getInitialData(),
 
@@ -47,7 +47,7 @@ Page(withPageLifecycle({
     const selection = this._avatarSelection = (this._avatarSelection || 0) + 1
     const current = () => !this._pageUnloaded && selection === this._avatarSelection && token === this.viewModel.readAuth().token
     this.setData({ avatarPreparing: true })
-    prepareAvatarImage(tempPath, current).then(avatar => {
+    prepareAvatarImage(wx, tempPath, current).then(avatar => {
       if (!current()) return
       this.applyViewModelResult(this.viewModel.setField('avatarUrl', avatar))
       this.setData({ 'draft.avatarUrl': avatar, avatarPreparing: false })

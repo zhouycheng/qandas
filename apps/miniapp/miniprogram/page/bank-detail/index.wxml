@@ -6,6 +6,10 @@
       <view wx:if="{{filterToggle.enabled}}" class="filter-reset" bindtap="handleFilterToggle" aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
         {{filterToggle.restoring ? '恢复筛选' : '重置筛选'}}
       </view>
+      <view wx:if="{{guideStep === 0 && !mockSelection && !searchActive && !searchFocus && !filterError}}" class="guide-entry" bindtap="showFilterGuide"
+        aria-role="button" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">
+        <text class="guide-help" aria-hidden="true">?</text>筛选教程
+      </view>
     </view>
     <view class="bk-tools">
       <view class="bk-search search-field {{searchFocus ? 'is-focused' : ''}}">
@@ -21,19 +25,47 @@
     </view>
     <view class="catalog-filters">
       <picker class="catalog-picker" range="{{filterColleges}}" range-key="name" value="{{filterCollegeIndex}}" bindchange="handleCollegeFilter">
-        <view class="filter-select {{filterCollegeIndex ? 'selected' : ''}}"
+        <view class="filter-select {{filterCollegeIndex ? 'selected' : ''}} {{guideStep === 1 ? 'guided' : ''}}"
           hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80" aria-label="学院筛选，{{filterColleges[filterCollegeIndex].name}}"><text>{{filterCollegeIndex ? filterColleges[filterCollegeIndex].name : '选择学院'}}</text></view>
       </picker>
       <picker class="catalog-picker" range="{{filterMajors}}" range-key="name" value="{{filterMajorIndex}}" disabled="{{!filterCollegeIndex}}" bindchange="handleMajorFilter">
-        <view class="filter-select {{filterMajorIndex ? 'selected' : ''}}"
+        <view class="filter-select {{filterMajorIndex ? 'selected' : ''}} {{guideStep === 2 ? 'guided' : ''}}"
           hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80" bindtap="handleMajorHint" aria-label="专业筛选，{{filterCollegeIndex ? filterMajors[filterMajorIndex].name : '请先选择学院'}}"><text>{{filterMajorIndex ? filterMajors[filterMajorIndex].name : '选择专业'}}</text></view>
       </picker>
       <picker class="catalog-picker" range="{{filterGrades}}" value="{{filterGradeIndex}}" bindchange="handleGradeFilter">
-        <view class="filter-select {{filterGradeIndex ? 'selected' : ''}}"
+        <view class="filter-select {{filterGradeIndex ? 'selected' : ''}} {{guideStep === 3 ? 'guided' : ''}}"
           hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80" aria-label="年级筛选，{{filterGrades[filterGradeIndex]}}"><text>{{filterGradeIndex ? filterGrades[filterGradeIndex] : '选择年级'}}</text></view>
       </picker>
     </view>
     <view wx:if="{{filterError && !catalogError}}" class="load-note" bindtap="loadFilters" hover-class="chip-flat-hover" hover-start-time="0" hover-stay-time="80">{{filterError}} · 重试</view>
+    <view wx:if="{{guideStep}}" class="filter-guide guide-step-{{guideStep}}" aria-live="polite">
+      <view class="guide-head">
+        <text class="guide-title">{{guideSteps[guideStep - 1].title}}</text>
+        <view class="guide-progress" aria-label="第{{guideStep}}步，共{{guideSteps.length}}步">
+          <view wx:for="{{guideSteps}}" wx:key="title" class="guide-segment {{index < guideStep ? 'filled' : ''}}" aria-hidden="true"></view>
+          <text>{{guideStep}} / {{guideSteps.length}}</text>
+        </view>
+      </view>
+      <view class="guide-copy">
+        <block wx:if="{{guideStep === 1 && filterColleges.length === 1}}">默认只显示通用课程。没有学院选项时，可直接选年级。</block>
+        <block wx:elif="{{guideStep === 4 && searchActive}}">点搜索结果进入对应章节，点「取消」可回到科目列表。</block>
+        <block wx:elif="{{guideStep === 4 && mockSelection}}">左侧选科目，点「开始模拟考」进行整科考试，也可以点章节单独开考。</block>
+        <block wx:else>{{guideSteps[guideStep - 1].text}}</block>
+      </view>
+      <view class="guide-actions">
+        <button class="q-button q-button--text guide-ack {{guideStep === guideSteps.length ? 'guide-primary' : ''}}" bindtap="handleGuideAcknowledge"
+          hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">
+          <text class="guide-label">知道了</text>
+        </button>
+        <button wx:if="{{guideStep > 1}}" class="q-button q-button--text guide-prev" bindtap="handleGuidePrevious"
+          hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">上一步</button>
+        <button class="q-button q-button--text guide-next {{guideStep === guideSteps.length ? '' : 'guide-primary'}}"
+          disabled="{{guideStep === guideSteps.length}}" bindtap="handleGuideNext"
+          hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">
+          <text class="guide-label">下一步</text>
+        </button>
+      </view>
+    </view>
     <view wx:elif="{{!hasFilters && !filterError}}" class="filter-hint">默认显示通用课程，选择学院、专业和年级可查看更多</view>
   </view>
 

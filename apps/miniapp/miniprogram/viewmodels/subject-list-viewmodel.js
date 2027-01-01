@@ -400,8 +400,15 @@ class SubjectListViewModel {
     }
     openAnnouncement() {
         const items = announcementItems(this.storage, this.repository);
-        const selectedAnnouncement = items.find(item => item.unread && (item.body || item.summary));
+        const pending = announcementReads.unacknowledgedFilter(this.storage);
+        const selectedAnnouncement = items.find(item => pending(item) && (item.body || item.summary));
         return selectedAnnouncement ? { data: { announcementSheetVisible: true, selectedAnnouncement } } : null;
+    }
+    acknowledgeAnnouncement(item) {
+        if (!announcementReads.acknowledge(this.storage, item)) {
+            return { command: { type: 'toast', title: '确认未保存，请重试' } };
+        }
+        return { data: { ...this.closeAnnouncement().data, ...this.announcementCounts(this.repository.getRemoteAnnouncements(this.storage)) } };
     }
     openAnnouncementList() {
         return this.openPersonalPage('/page/announcements/index');

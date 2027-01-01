@@ -77,6 +77,9 @@ async function main() {
   global.Page = value => { definition = value }
   global.wx = { showToast() {} }
   require('../miniprogram/page/login/index.js')
+  assert.equal(definition.data.codeMode, true, '首次渲染直接显示邮箱验证码表单')
+  assert.equal(definition.data.profileSetupVisible, false)
+  assert.match(page, /<profile-setup-sheet\b[^>]*wx:if="{{profileSetupVisible}}"/, '登录前不创建资料弹窗和头像选择器')
   const sender = { sendAuthCode: async () => ({ ok: false, reason: '发送失败' }) }
   const loginPage = Object.assign({}, definition, { data: structuredClone(definition.data),
     viewModel: new LoginViewModel({ repository: sender }),
@@ -112,8 +115,7 @@ async function main() {
   assert(page.includes('{{agreementText}}') && page.includes('{{privacyText}}'), '弹层正文渲染两份协议全文')
   assert(!loginJs.includes('wx.showModal'), '协议确认不再使用系统 wx.showModal')
   assert.equal(definition.data.agreementSheetVisible, false)
-  assert.equal(definition.data.agreementText, AGREEMENT_TEXT)
-  assert.equal(definition.data.privacyText, PRIVACY_TEXT)
+  assert(!definition.data.agreementText && !definition.data.privacyText, '首屏不传输隐藏的协议全文')
   assert(AGREEMENT_TEXT.length > 500 && PRIVACY_TEXT.length > 500)
 
   const realShowLoading = wx.showLoading, realHideLoading = wx.hideLoading, realShowModal = wx.showModal
@@ -142,6 +144,8 @@ async function main() {
     agreementPage.handleWechatTap()
     await wait(180)
     assert.equal(agreementPage.data.agreementSheetVisible, true, '未勾选点击微信登录打开协议正文弹层')
+    assert.equal(agreementPage.data.agreementText, AGREEMENT_TEXT)
+    assert.equal(agreementPage.data.privacyText, PRIVACY_TEXT)
     assert.equal(agreementPage.data.agreed, false)
     assert.equal(wechatAttempts, 0, '弹层打开时尚未发起微信登录')
 

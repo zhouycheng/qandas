@@ -7,7 +7,7 @@
   color: var(--text-sub);
 }
 
-button.avatar-button[size="mini"] {
+.avatar-button.avatar-button {
   position: relative;
   display: flex;
   align-items: center;

@@ -270,7 +270,7 @@ function checkStaticContract() {
   assert('页面 - 账号管理页引导到账号与安全', accountWxml.indexOf('账号与安全') >= 0)
   assert('页面 - 账号管理页可改头像（chooseAvatar）',
     accountWxml.indexOf('open-type="chooseAvatar"') >= 0)
-  const avatarImageJs = readFile('utils/avatar-image.js')
+  const avatarImageJs = readFile('utils/profile-rules.js')
   assert('页面 - 账号管理页头像读取为可保存的图片内容',
     accountJs.includes('prepareAvatarImage') && avatarImageJs.includes('compressImage') && avatarImageJs.includes("encoding: 'base64'") && accountJs.includes("setField('avatarUrl', avatar)"))
   assert('页面 - 账号管理页保存入口已定义', accountJs.indexOf('handleSaveTap()') >= 0)

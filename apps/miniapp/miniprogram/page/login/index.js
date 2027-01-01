@@ -4,7 +4,7 @@ const { LoginViewModel } = require('../../viewmodels/login-viewmodel.js')
 const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
 const authRepository = require('../../repositories/auth-repository.js')
 const remote = require('../../repositories/remote-data-repository.js')
-const { shouldPromptProfileSetup, markProfileSetupSkipped } = require('../../utils/profile-setup.js')
+const { shouldPromptProfileSetup, markProfileSetupSkipped } = require('../../utils/profile-rules.js')
 const { AGREEMENT_TEXT, PRIVACY_TEXT } = require('../../utils/legal-content.js')
 // hideLoading 之后立刻 showToast 会被吞掉，留一帧再弹
 const cooldown = require('../../utils/cooldown.js')
@@ -15,8 +15,8 @@ Page(withPageLifecycle({
     codeSent: false,
     profileSetupVisible: false,
     agreementSheetVisible: false,
-    agreementText: AGREEMENT_TEXT,
-    privacyText: PRIVACY_TEXT
+    agreementText: '',
+    privacyText: ''
   }),
 
   onLoad(options) {
@@ -188,7 +188,7 @@ Page(withPageLifecycle({
     if (command.type === 'cooldown') { this.setData({ codeSent: true }); cooldown.begin(this, command.seconds, { storage: this.cooldownStore, purpose: 'login', email: this.viewModel.fields.email }); wx.showToast({ title: command.title, icon: 'none' }); return }
     if (command.type === 'confirm-agreement') {
       if (this._pageUnloaded || this.data.agreementSheetVisible) return
-      this.setData({ agreementSheetVisible: true })
+      this.setData({ agreementSheetVisible: true, agreementText: AGREEMENT_TEXT, privacyText: PRIVACY_TEXT })
       return
     }
     if (command.type === 'toast') {
@@ -203,7 +203,13 @@ Page(withPageLifecycle({
     if (command.type === 'back') {
       if (this.shouldOfferProfileSetup()) {
         this._pendingBack = command
-        this.setData({ profileSetupVisible: true })
+        this.setData({ profileSetupVisible: true }, () => {
+          // 登录已经成功，资料组件未能挂载时也要回到原页面，不记录用户主动跳过。
+          if (this._pageUnloaded || this._pendingBack !== command || this.selectComponent('#profile-setup')) return
+          this._pendingBack = null
+          this.setData({ profileSetupVisible: false })
+          this.finishBack('登录成功，可在“我的”完善资料')
+        })
         return
       }
       this.finishBack(command.title)
@@ -237,7 +243,7 @@ Page(withPageLifecycle({
   },
 
   handleProfileSetupComplete(e) {
-    if (this._pageUnloaded) return
+    if (this._pageUnloaded || !this._pendingBack) return
     const detail = e && e.detail || {}
     if (!detail.saved) {
       const auth = authRepository.getAuth(this.cooldownStore)
@@ -246,7 +252,7 @@ Page(withPageLifecycle({
     const command = this._pendingBack
     this._pendingBack = null
     this.setData({ profileSetupVisible: false })
-    if (command) this.finishBack(command.title)
+    this.finishBack(command.title)
   },
 
   /**

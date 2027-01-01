@@ -183,18 +183,18 @@
   </view>
   </root-portal>
 
-  <!-- 首页只展示一篇未读正文，多篇阅读进入公告页。 -->
-  <bottom-sheet visible="{{announcementSheetVisible}}" title="新公告" placement="center" bind:close="handleAnnouncementClose">
+  <!-- 关闭仅本次收起，只有明确确认后才停止提醒。 -->
+  <bottom-sheet visible="{{announcementSheetVisible}}" title="新公告" placement="center" fixed-footer="{{true}}" bind:close="handleAnnouncementClose">
     <view class="notice-sheet portal-theme" wx:if="{{selectedAnnouncement}}">
       <text class="notice-title">{{selectedAnnouncement.title}}</text>
       <text class="notice-date">{{selectedAnnouncement.dateText}}</text>
       <rich-content class="notice-body" text="{{selectedAnnouncement.body || selectedAnnouncement.summary || ''}}" format="MARKDOWN"
         data-key="{{selectedAnnouncement.readKey}}" bind:contentready="handleAnnouncementContentReady" />
       <community-group wx:if="{{selectedAnnouncement.showCommunityGroup}}" inline="{{true}}" />
-      <view class="notice-actions">
-        <button class="q-button" bindtap="handleAnnouncementTap" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">全部公告<text wx:if="{{unreadAnnouncementCount}}" class="notice-count">{{unreadAnnouncementCount > 99 ? '99+' : unreadAnnouncementCount}}</text></button>
-        <button class="q-button q-button--primary" bindtap="handleAnnouncementClose" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">知道了</button>
-      </view>
+    </view>
+    <view slot="footer" class="notice-actions portal-theme" wx:if="{{selectedAnnouncement}}">
+      <button class="q-button" bindtap="handleAnnouncementTap" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">全部公告<text wx:if="{{unreadAnnouncementCount}}" class="notice-count">{{unreadAnnouncementCount > 99 ? '99+' : unreadAnnouncementCount}}</text></button>
+      <button class="q-button q-button--primary" data-key="{{selectedAnnouncement.readKey}}" bindtap="handleAnnouncementAcknowledge" hover-class="q-button-hover" hover-start-time="0" hover-stay-time="80">我知道了</button>
     </view>
   </bottom-sheet>
 </view>

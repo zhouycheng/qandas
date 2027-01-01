@@ -1,7 +1,10 @@
-const { AuthFormViewModel } = require('./auth-form-viewmodel.js');
+const { AuthFormViewModel, getInitialFormData } = require('./auth-form-viewmodel.js');
 const { validateLogin, isValidEmail } = require('../utils/auth-form.js');
 const { successCommand } = require('../utils/profile-rules.js');
 class LoginViewModel extends AuthFormViewModel {
+    static getInitialData() {
+        return Object.assign(getInitialFormData(), { codeMode: true, testAccount: false, loginNotice: '' });
+    }
     constructor(options) {
         super(options);
         const settings = options || {};

@@ -42,16 +42,32 @@ function contentReady(page) {
   return () => page.handleAnnouncementContentReady({ currentTarget: { dataset: { key } } })
 }
 
+function acknowledge(page, key = page.data.selectedAnnouncement.readKey) {
+  page.handleAnnouncementAcknowledge({ currentTarget: { dataset: { key } } })
+}
+
+async function returnHome(page) {
+  page.onHide()
+  assert.equal(page.data.announcementSheetVisible, false)
+  assert.equal(page.data.selectedAnnouncement, null)
+  page.onShow()
+  // onShow 不返回刷新任务，等模拟接口的所有分页回调完成。
+  await new Promise(resolve => setImmediate(resolve))
+}
+
 async function main() {
   remote.enable(true)
   login('one')
-  items.slice(0, 20).forEach(item => reads.markRead(storage, item))
+  values['qandaAnnouncementReads:one'] = { [items[0].id]: '1' }
+  items.slice(1, 20).forEach(item => assert.equal(reads.acknowledge(storage, item), true))
   const page = home(false)
-  await page.refresh()
+  const firstLoad = page.refresh()
+  page.onShow()
+  await firstLoad
   assert.equal(page.data.announcementSheetVisible, false, '等待首次渲染')
   page.onReady()
   assert.equal(page.data.announcementSheetVisible, true)
-  assert.equal(page.data.selectedAnnouncement.id, items[20].id, '跳过已读置顶，找到第二页未读')
+  assert.equal(page.data.selectedAnnouncement.id, items[20].id, '跳过历史已读置顶和已确认公告，找到第二页第一条')
   assert.equal(page.data.selectedAnnouncement.body, items[20].body)
   assert.equal(page.data.unreadAnnouncementCount, 2)
   assert.deepEqual(pages, [1, 2], '展示未读不重新请求第一页')
@@ -63,23 +79,52 @@ async function main() {
   assert.equal(page.data.unreadAnnouncementCount, 1)
   page.handleAnnouncementTap()
   assert.deepEqual(routes, ['/page/announcements/index'], '弹窗里的全部公告打开独立公告页')
-  page.onHide()
+  await returnHome(page)
+  assert.equal(page.data.selectedAnnouncement.id, items[20].id, '正文已读、查看全部公告均不等于确认')
+  page.handleAnnouncementClose()
   assert.equal(page.data.announcementSheetVisible, false)
-  assert.equal(page.data.selectedAnnouncement, null)
-  page._homeHidden = false
   await page.refresh({ force: true })
-  assert.equal(page.data.announcementSheetVisible, false, '切页和刷新不连弹')
-  const another = home()
-  await another.refresh()
-  assert.equal(another.data.selectedAnnouncement.id, items[21].id)
-  contentReady(another)()
-  assert.equal(another.data.hasUnreadAnnouncements, false)
+  assert.equal(page.data.announcementSheetVisible, false, '临时关闭后同一次访问不连弹')
+  await returnHome(page)
+  assert.equal(page.data.selectedAnnouncement.id, items[20].id, '临时关闭后再次进入仍提醒')
+  const messages = []
+  wx.showToast = ({ title }) => messages.push(title)
+  const save = storage.set
+  storage.set = () => { throw new Error('full') }
+  try { acknowledge(page) } finally { storage.set = save }
+  assert.equal(page.data.announcementSheetVisible, true, '保存失败时可直接重试')
+  assert.match(messages[0], /重试/)
+  acknowledge(page)
+  assert.equal(page.data.announcementSheetVisible, false, '点击我知道了后收起')
+  await page.refresh()
+  assert.equal(page.data.announcementSheetVisible, false, '同次访问不接着弹下一条')
+  await returnHome(page)
+  assert.equal(page.data.selectedAnnouncement.id, items[21].id, '下一次进入才展示下一条未确认公告')
+  contentReady(page)()
+  assert.equal(page.data.hasUnreadAnnouncements, false)
+  await returnHome(page)
+  assert.equal(page.data.selectedAnnouncement.id, items[21].id, '全部已读仍需确认')
+  acknowledge(page)
+  page.onHide()
   const read = home()
-  await read.refresh()
-  assert.equal(read.data.announcementSheetVisible, false, '全部已读不弹窗')
+  const reload = read.refresh()
+  read.onShow()
+  await reload
+  assert.equal(read.data.announcementSheetVisible, false, '重新创建首页后仍保留已确认记录')
   read.handleAnnouncementTap()
   assert.deepEqual(routes, ['/page/announcements/index', '/page/announcements/index'], '首页公告入口也可进入公告页')
+  pages = []
+  items.push({ ...items[21], id: 'new', title: '新公告' })
+  await returnHome(read)
+  assert.deepEqual(pages, [1, 2], '缓存期内再次进入也重新检查可见公告的每一页')
+  assert.equal(read.data.selectedAnnouncement.id, 'new', '首条置顶未变化也可发现新公告')
+  items.pop()
+  await returnHome(read)
+  assert.equal(read.data.announcementSheetVisible, false, '已撤回的公告不再提醒')
   items[3] = { ...items[3], version: 2 }
+  await returnHome(read)
+  assert.equal(read.data.selectedAnnouncement.readKey, items[3].id + ':2', '同一公告发布新版后重新提醒')
+  read.handleAnnouncementClose()
   await read.refresh({ force: true })
   assert.equal(read.data.hasUnreadAnnouncements, true, '刷新发现新版公告后喇叭重新提示')
   assert.equal(read.data.announcementSheetVisible, false, '同一次访问不再弹窗')
@@ -87,11 +132,14 @@ async function main() {
   assert.equal(read.data.searchVisible, false, '喇叭不触发搜索')
   assert.equal(routes.at(-1), '/page/announcements/index')
   assert.equal(reads.hasUnread(storage, [items[3]]), true, '只打开公告列表不写入已读')
+  read.onHide()
   const updated = home()
   await updated.refresh({ force: true })
   assert.equal(updated.data.selectedAnnouncement.id, items[3].id, '版本变更后再提醒')
   const finishUpdated = contentReady(updated)
   updated.handleAnnouncementContentReady({ currentTarget: { dataset: { key: items[3].id + ':1' } } })
+  acknowledge(updated, items[3].id + ':1')
+  assert.equal(updated.data.announcementSheetVisible, true, '旧版本按钮不能确认当前版本')
   assert.equal(reads.hasUnread(storage, [items[3]]), true, '旧版本的渲染事件不能标记新版本')
   updated.handleAnnouncementClose()
   finishUpdated()
@@ -101,10 +149,14 @@ async function main() {
   await updated.refresh()
   assert.equal(updated.data.selectedAnnouncement.id, items[0].id)
   finishUpdated()
+  acknowledge(updated, items[3].id + ':2')
+  assert.equal(updated.data.announcementSheetVisible, true, '另一条公告的按钮事件不能确认当前公告')
   assert.equal(reads.hasUnread(storage, [items[0]]), true, '上一条公告的渲染事件不会误标当前公告')
   const finishPreviousUser = contentReady(updated)
+  const previousKey = updated.data.selectedAnnouncement.readKey
   login('three')
   finishPreviousUser()
+  acknowledge(updated, previousKey)
   assert.equal(reads.hasUnread(storage, [items[0]]), true, '旧账号绘制回调不能改新账号已读状态')
   updated.applyViewModelResult({ data: updated.viewModel.projectRemote() })
   assert.equal(updated.data.announcementSheetVisible, false)
@@ -124,9 +176,11 @@ async function main() {
   assert.equal(searching.data.announcementSheetVisible, false, '搜索时不抢焦点')
   const interrupted = home()
   await interrupted.refresh()
+  assert.equal(interrupted.data.selectedAnnouncement.id, items[0].id, '旧账号点击不能替新账号确认同一公告')
   const finishInterrupted = contentReady(interrupted)
   interrupted.onHide()
   finishInterrupted()
+  acknowledge(interrupted, previousKey)
   assert.equal(reads.hasUnread(storage, [items[0]]), true, '隐藏后不标记已读')
   const retry = home()
   fail = true
@@ -135,6 +189,7 @@ async function main() {
   fail = false
   await retry.refresh({ force: true })
   assert.equal(retry.data.announcementSheetVisible, true, '成功重试可展示')
+  assert.equal(retry.data.selectedAnnouncement.id, items[0].id, '页面隐藏后的点击不会确认公告')
   auth.clearAuth(storage)
   const guest = home()
   pages = []
@@ -143,6 +198,6 @@ async function main() {
   assert.equal(guest.data.announcementSheetVisible, false)
   guest.handleAnnouncementTap()
   assert.equal(routes.at(-1), '/page/login/index', '游客查看公告前需登录')
-  console.log('首次公告弹窗：跨页首条未读、渲染确认、切换账号、版本、重试与中断通过')
+  console.log('首页公告弹窗：逐条确认、跨页重查、临时关闭、发布与撤回、账号隔离、重试与中断通过')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

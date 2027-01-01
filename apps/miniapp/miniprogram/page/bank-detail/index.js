@@ -5,11 +5,19 @@ const { createWxStorageAdapter } = require('../../utils/wx-storage.js')
 const filters = require('../../repositories/catalog-filters.js')
 const remote = require('../../repositories/remote-data-repository.js')
 
+const guideSteps = [
+  { title: '先选学院', text: '默认只显示通用课程。点上方「选择学院」查找专业课。' },
+  { title: '再选专业', text: '先选学院，再选对应专业。没有专业选项时，可直接选年级。' },
+  { title: '选择年级', text: '年级可以单独选。筛选自动保存，点「重置筛选」可清空条件。' },
+  { title: '挑选题库', text: '左侧选科目，右侧点章节练习。科目有多个题库时，点「整科练习」，展开「选择题库」勾选。' }
+]
+
 Page(withPageLifecycle({
   customHeader: true,
   data: Object.assign(BankDetailViewModel.getInitialData(), {
     foldedBanks: {}, panelScrollTop: 0, railAnchor: '', sheetBanksOpen: false,
     searchFocus: false, searchScrollTop: 0,
+    guideSteps, guideStep: null,
     filterToggle: { enabled: false, restoring: false }, hasFilters: false,
     filterColleges: [filters.NO_COLLEGE], filterMajors: [filters.NO_MAJOR],
     filterGrades: filters.GRADES, filterCollegeIndex: 0, filterMajorIndex: 0, filterGradeIndex: 0, filterError: ''
@@ -49,6 +57,8 @@ Page(withPageLifecycle({
       this.locateSubject = true
     }
     this.showSavedFilters(filters.read(this.viewModel.storage))
+    // 只在首次进入页面时读确认状态，切回题库时保留当前步骤。
+    if (this.data.guideStep === null) this.setData({ guideStep: filters.shouldShowGuide(this.viewModel.storage) ? 1 : 0 })
     this.loadFilters()
     return this.refreshCatalog()
   },
@@ -126,6 +136,23 @@ Page(withPageLifecycle({
     }
   },
 
+  showFilterGuide() { this.setData({ guideStep: 1 }) },
+  handleGuidePrevious() {
+    if (this.data.guideStep > 1) this.setData({ guideStep: this.data.guideStep - 1 })
+  },
+  handleGuideNext() {
+    const step = this.data.guideStep
+    if (step && step < guideSteps.length) this.setData({ guideStep: step + 1 })
+  },
+  handleGuideAcknowledge() {
+    if (!this.data.guideStep) return
+    if (!filters.acknowledgeGuide(this.viewModel.storage)) {
+      wx.showToast({ title: '确认未保存，请重试', icon: 'none' })
+      return
+    }
+    this.setData({ guideStep: 0 })
+  },
+
   changeFilters(patch) {
     try {
       this.viewModel.beginFilterRefresh()
@@ -133,6 +160,14 @@ Page(withPageLifecycle({
       if (!value) return this.viewModel.cancelFilterRefresh()
       if (!patch || patch.collegeId !== undefined && !value.majorId) this.setData({ filterMajors: [this.data.filterMajors[0]] })
       this.showSavedFilters(value)
+      if (this.data.guideStep && patch) {
+        // 只在真实筛选保存成功后推进，手动翻页不会改变筛选。
+        let step
+        if (patch.collegeId !== undefined) step = value.collegeId ? 2 : 1
+        else if (patch.majorId !== undefined) step = value.majorId ? 3 : 2
+        else step = value.grade ? 4 : 3
+        this.setData({ guideStep: step })
+      }
       this.loadFilters()
       return this.refreshFilteredCatalog()
     } catch (error) { this.viewModel.cancelFilterRefresh(); wx.showToast({ title: error.message || '筛选保存失败', icon: 'none' }) }
@@ -217,6 +252,7 @@ Page(withPageLifecycle({
   onPullDownRefresh() { return Promise.all([this.loadFilters(), this.handleRetryLoad(), remote.refreshFeedbackSummary(this.viewModel.storage)]) },
   onHide() {
     clearTimeout(this.searchTimer)
+    this.filterRequest = (this.filterRequest || 0) + 1
     this.catalogRequest = (this.catalogRequest || 0) + 1
     this.practiceRequest = (this.practiceRequest || 0) + 1
     if (this.isOpeningPractice) wx.hideLoading()

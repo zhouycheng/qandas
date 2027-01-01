@@ -90,6 +90,8 @@
   right: 60rpx;
   top: 50%;
   bottom: auto;
+  /* 长公告也给顶部微信胶囊留出空间，避免遮住关闭按钮。 */
+  max-height: 76vh;
   transform: translateY(-50%);
   border-radius: var(--radius-card);
   padding-bottom: 0;

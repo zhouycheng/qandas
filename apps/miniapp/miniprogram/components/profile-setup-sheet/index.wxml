@@ -37,14 +37,23 @@
 
   <view slot="footer" class="setup-footer">
     <button
+      wx:if="{{loadFailed}}"
+      class="q-button q-button--primary"
+      bindtap="handleRetryTap"
+      hover-class="q-button-hover"
+      hover-start-time="0"
+      hover-stay-time="80"
+    >重新加载资料</button>
+    <button
+      wx:else
       class="{{!ready || avatarPreparing || saving ? 'q-button--disabled' : ''}} q-button q-button--primary"
       bindtap="handleSaveTap"
       hover-class="q-button-hover"
       hover-start-time="0"
       hover-stay-time="80"
       disabled="{{!ready || avatarPreparing || saving}}"
-      loading="{{saving}}"
-    >保存并继续</button>
+      loading="{{!ready || saving}}"
+    >{{ready ? '保存并继续' : '正在加载资料'}}</button>
     <button
       class="q-button q-button--text skip-button"
       bindtap="handleSkipTap"

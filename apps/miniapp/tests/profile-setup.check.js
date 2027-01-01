@@ -2,10 +2,11 @@ const assert = require('node:assert/strict')
 const path = require('path')
 
 const MP = path.resolve(__dirname, '../miniprogram')
-const { needsProfileSetup, shouldPromptProfileSetup, markProfileSetupSkipped } = require(path.join(MP, 'utils/profile-setup.js'))
-const { prepareAvatarImage } = require(path.join(MP, 'utils/avatar-image.js'))
-const authRepository = require(path.join(MP, 'repositories/auth-repository.js'))
 const remote = require(path.join(MP, 'repositories/remote-data-repository.js'))
+const rulesPath = require.resolve(path.join(MP, 'utils/profile-rules.js'))
+assert.ok(require.cache[rulesPath], '启动时随资料仓储加载资料补全和头像处理，避免进入页面时首次注入')
+const { needsProfileSetup, shouldPromptProfileSetup, markProfileSetupSkipped, prepareAvatarImage } = require(rulesPath)
+const authRepository = require(path.join(MP, 'repositories/auth-repository.js'))
 
 function memoryStorage() {
   const map = new Map()
@@ -27,18 +28,17 @@ function checkRules() {
 }
 
 async function checkAvatarImage() {
-  global.wx = {
+  const platform = {
     compressImage: options => options.success({ tempFilePath: 'compressed' }),
     getFileSystemManager: () => ({ readFile: options => options.success({ data: '/9j/abc' }) })
   }
-  assert.equal(await prepareAvatarImage('tmp-path'), 'data:image/jpeg;base64,/9j/abc')
+  assert.equal(await prepareAvatarImage(platform, 'tmp-path'), 'data:image/jpeg;base64,/9j/abc')
 
-  global.wx.getFileSystemManager = () => ({ readFile: options => options.success({ data: 'not-image' }) })
-  await assert.rejects(prepareAvatarImage('tmp-path'), /头像过大或格式不支持/)
+  platform.getFileSystemManager = () => ({ readFile: options => options.success({ data: 'not-image' }) })
+  await assert.rejects(prepareAvatarImage(platform, 'tmp-path'), /头像过大或格式不支持/)
 
-  global.wx.getFileSystemManager = () => ({ readFile: options => options.success({ data: 'iVBORw0KGgo' + 'A'.repeat(87384) }) })
-  await assert.rejects(prepareAvatarImage('tmp-path'), /头像过大或格式不支持/)
-  delete global.wx
+  platform.getFileSystemManager = () => ({ readFile: options => options.success({ data: 'iVBORw0KGgo' + 'A'.repeat(87384) }) })
+  await assert.rejects(prepareAvatarImage(platform, 'tmp-path'), /头像过大或格式不支持/)
 }
 
 function instantiateComponent() {
@@ -162,6 +162,41 @@ async function checkSheetComponent() {
   }
 }
 
+async function checkProfileRetry() {
+  const { AccountViewModel } = require(path.join(MP, 'viewmodels/account-viewmodel.js'))
+  const { comp, observers } = instantiateComponent()
+  const originalGetProfile = remote.getProfile
+  let profile = null, attempts = 0
+  remote.getProfile = () => profile
+  try {
+    comp.data.visible = true
+    comp.vm = new AccountViewModel({
+      storage: comp.storage,
+      repository: {
+        getAuth: () => ({ provider: 'wechat', userId: 'new', token: 'test' }),
+        async refreshRemote() {
+          if (++attempts === 1) throw new Error('网络异常')
+          profile = { nickname: '微信用户', version: 1 }
+        }
+      }
+    })
+    observers.visible.call(comp, true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(comp.data.ready, false, '刷新返回错误命令时不能保存缺少版本的资料')
+    assert.equal(comp.data.loadFailed, true, '无缓存时可重试')
+    comp.handleFieldInput({ detail: { value: '我的昵称' } })
+    profile = { nickname: '微信用户' }
+    comp.handleRetryTap()
+    assert.equal(comp.data.ready, false, '旧缓存缺少版本时也要等待刷新完成')
+    comp.handleRetryTap()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(attempts, 2, '连续点击只重试一次')
+    assert.equal(comp.data.ready, true)
+    assert.equal(comp.data.loadFailed, false)
+    assert.equal(comp.vm.pending.nickname, '我的昵称', '重试保留用户已填的昵称')
+  } finally { remote.getProfile = originalGetProfile }
+}
+
 async function checkLoginPageFlow() {
   let definition
   global.Page = value => { definition = value }
@@ -181,7 +216,8 @@ async function checkLoginPageFlow() {
   const page = Object.assign({}, definition, {
     data: structuredClone(definition.data),
     cooldownStore: store,
-    setData(patch) { Object.assign(this.data, patch) }
+    selectComponent: () => ({}),
+    setData(patch, callback) { Object.assign(this.data, patch); if (callback) callback() }
   })
   const originalGetProfile = remote.getProfile
   remote.getProfile = () => null
@@ -203,13 +239,23 @@ async function checkLoginPageFlow() {
     assert.equal(page.data.profileSetupVisible, false, '昵称已完善的账号直接返回')
     assert.equal(backCount, 3)
 
+    authRepository.saveAuth(store, { provider: 'wechat', userId: 'missing-sheet', token: 'token-4', nickname: '' })
+    page.selectComponent = () => null
+    page.applyViewModelResult({ command: { type: 'back', title: '登录成功' } })
+    assert.equal(page.data.profileSetupVisible, false, '资料组件未挂载也能结束登录')
+    assert.equal(page._pendingBack, null)
+    page.handleProfileSetupComplete({ detail: { saved: false, skipped: true } })
+    assert.equal(backCount, 4)
+    assert.equal(page.shouldOfferProfileSetup(), true, '组件缺失或迟到的事件不算主动跳过')
+    page.selectComponent = () => ({})
+
     authRepository.saveAuth(store, { provider: 'wechat', userId: 'late-user', token: 'token-3', nickname: '' })
     page.applyViewModelResult({ command: { type: 'back', title: '登录成功' } })
     assert.equal(page.data.profileSetupVisible, true)
     page._pendingBack = { type: 'back', title: '登录成功' }
     page._pageUnloaded = true
     page.handleProfileSetupComplete({ detail: { saved: false, skipped: true } })
-    assert.equal(backCount, 3, '页面已卸载后不再触发延迟返回')
+    assert.equal(backCount, 4, '页面已卸载后不再触发延迟返回')
   } finally {
     remote.getProfile = originalGetProfile
     delete global.wx
@@ -220,6 +266,7 @@ async function main() {
   checkRules()
   await checkAvatarImage()
   await checkSheetComponent()
+  await checkProfileRetry()
   await checkLoginPageFlow()
   console.log('PASS profile setup: 规则判断、头像处理、弹窗保存与跳过、登录页拦截返回通过')
 }

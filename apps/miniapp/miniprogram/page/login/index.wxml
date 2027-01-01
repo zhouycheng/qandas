@@ -103,7 +103,7 @@
   </view>
 </view>
 
-  <profile-setup-sheet visible="{{profileSetupVisible}}" bind:complete="handleProfileSetupComplete" />
+  <profile-setup-sheet wx:if="{{profileSetupVisible}}" id="profile-setup" visible="{{true}}" bind:complete="handleProfileSetupComplete" />
 </view>
 
 <bottom-sheet visible="{{agreementSheetVisible}}" title="用户协议与隐私政策" fixed-footer="{{true}}" bind:close="handleAgreementCancel">
