@@ -1,4 +1,5 @@
 const { createPracticeStorage } = require('../repositories/practice-storage.js')
+const { createPracticeFiles, isAnswerFile } = require('../repositories/practice-files.js')
 
 /**
  * 微信本地存储适配器。
@@ -36,18 +37,26 @@ function createWxStorageAdapter(options) {
     } catch (_) { return false }
   }
 
-  const cache = createPracticeStorage(storage)
+  const files = createPracticeFiles(storage)
+  const cache = createPracticeStorage(storage, files)
+  function loadSecret(key) {
+    if (!storage.getStorage || !encryptionAvailable()) return Promise.reject(new Error('请更新微信后继续练习'))
+    return new Promise((resolve, reject) => storage.getStorage({ key, encrypt: true, success: result => resolve(result.data), fail: reject }))
+  }
+  function saveSecret(key, data) {
+    if (!storage.setStorage || !encryptionAvailable()) return Promise.reject(new Error('请更新微信后继续练习'))
+    return new Promise((resolve, reject) => storage.setStorage({ key, data, encrypt: true, success: resolve, fail: reject }))
+  }
   return {
     ...cache,
+    answerFiles: !!files && typeof storage.getRandomValues === 'function',
 
     getEncrypted(key) {
-      if (!storage.getStorage || !encryptionAvailable()) return Promise.reject(new Error('请更新微信后继续练习'))
-      return new Promise((resolve, reject) => storage.getStorage({ key, encrypt: true, success: result => resolve(result.data), fail: reject }))
+      return isAnswerFile(key) ? files.readAnswer(key, loadSecret) : loadSecret(key)
     },
 
     setEncrypted(key, data) {
-      if (!storage.setStorage || !encryptionAvailable()) return Promise.reject(new Error('请更新微信后继续练习'))
-      return new Promise((resolve, reject) => storage.setStorage({ key, data, encrypt: true, success: resolve, fail: reject }))
+      return isAnswerFile(key) ? files.writeAnswer(key, data, saveSecret) : saveSecret(key, data)
     },
 
     keys() {

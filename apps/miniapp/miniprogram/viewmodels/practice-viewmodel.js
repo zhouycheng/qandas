@@ -590,7 +590,7 @@ class PracticeViewModel {
             return;
         }
         if (snapshot && !snapshot.localResult && snapshot.status !== 'SUBMITTED' && !snapshot.finishIntent)
-            this.online.save(this.session);
+            this.online.save(this.session, snapshot);
     }
     /** 页面退出（onHide / onUnload）时强制落盘，防止最后一步操作丢 */
     saveSessionNow() {
