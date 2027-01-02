@@ -1,6 +1,6 @@
 const { uuid } = require('./api-transport.js')
 const { mapQuestion, orderedItems } = require('../models/practice-snapshot.js')
-const { bytes, quotaError, isQuotaError } = require('./practice-storage.js')
+const { bytes, quotaError, isQuotaError, isFileQuotaError } = require('./practice-storage.js')
 const copy = value => JSON.parse(JSON.stringify(value))
 const fields = ['correctAnswer', 'correctValue', 'referenceAnswer', 'explanation', 'blanks', 'blankMatch', 'scoringPoints']
 const PREFIX = 'qandaAnswer:v1:'
@@ -18,10 +18,14 @@ function split(text) {
 function identity(q) { return { questionId: q.id, revisionId: q.revisionId, materialRevisionId: q.material && q.material.revisionId || null } }
 function stripQuestion(q) { fields.forEach(key => { delete q[key] }); (q.subQuestions || []).forEach(stripQuestion) }
 function strip(snapshot) {
-  const result = copy(snapshot)
-  delete result.offlineGrading
-  for (const list of [result.items, result.result && result.result.items, result.localResult && result.localResult.items]) for (const item of list || []) if (item.question) stripQuestion(item.question)
-  for (const list of [result.result && result.result.items, result.localResult && result.localResult.items]) for (const item of list || []) { delete item.question; delete item.gradingRef }
+  // 大卷先剔除判题包及成绩中的重复题干，再复制普通快照。
+  const { offlineGrading, ...plain } = snapshot
+  for (const key of ['result', 'localResult']) {
+    const record = plain[key]
+    if (record && record.items) plain[key] = { ...record, items: record.items.map(({ question, gradingRef, ...item }) => item) }
+  }
+  const result = copy(plain)
+  for (const item of result.items || []) if (item.question) stripQuestion(item.question)
   return result
 }
 function restore(snapshot) {
@@ -49,7 +53,8 @@ function availableBytes(storage) {
   return Infinity
 }
 function reserveSpace(storage, snapshot, previous, reclaim) {
-  if (!storage.info) return
+  // 文件模式下普通缓存仅存小记录、索引和密钥，整卷大小与题量不能用于判定缓存已满。
+  if (!storage.info || storage.practiceFiles) return
   // 加密块已经占用的空间包含在 currentSize 中。续答覆盖同一快照，只需预留增量。
   const size = bytes(JSON.stringify(snapshot))
   const replaced = previous ? bytes(JSON.stringify(strip(previous))) : 0
@@ -58,11 +63,11 @@ function reserveSpace(storage, snapshot, previous, reclaim) {
   const needed = Math.max(0, size - replaced) + saving + 64 * 1024
   const fits = () => availableBytes(storage) >= needed
   if (fits()) return
-  collect(storage)
+  collect(storage, true)
   if (!fits() && reclaim) reclaim(fits)
   if (!fits()) throw quotaError()
 }
-async function write(storage, q, grading, expectedOwner = owner(storage), previous, freeSpace) {
+async function write(storage, q, grading, expectedOwner = owner(storage), previous, freeSpace, batch) {
   if (!storage.setEncrypted || !storage.getEncrypted) throw new Error('当前环境无法加密保存答案，请更新微信后重试')
   const activeOwner = owner(storage)
   const ref = identity(q)
@@ -78,13 +83,40 @@ async function write(storage, q, grading, expectedOwner = owner(storage), previo
   // 同一场次接续时，只有版本匹配且读回内容一致，才复用已发布的加密块。
   if (previous && previous.owner === expectedOwner) {
     let saved
-    try { saved = await read(storage, previous, q) } catch (_) { /* 缺失或损坏时重新写入。 */ }
+    try { saved = await read(storage, previous, q, batch ? batch.last : undefined) } catch (_) { /* 缺失或损坏时重新写入。 */ }
     guard(storage, activeOwner)
     if (saved && JSON.stringify(saved) === serialized) return previous
   }
-  const parts = split(serialized)
-  const generation = uuid()
-  const blocks = parts.map((_, i) => `${PREFIX}${expectedOwner}:${ref.revisionId}:${generation}:${i}`)
+  const reference = { format: 1, owner: expectedOwner, ...ref }
+  const size = batch && bytes(serialized)
+  if (batch && size <= MAX_BYTES) return batch.append(reference, serialized, size)
+  reference.blocks = await saveBlocks(storage, split(serialized), expectedOwner, activeOwner, freeSpace)
+  return reference
+}
+
+// 相邻题目共用一个有上限的加密文件。单题超出上限时仍能独立分块。
+function answerBatch(storage, keyOwner, activeOwner, freeSpace) {
+  let text = '', size = 0, refs = []
+  async function flush() {
+    if (!refs.length) return
+    const blocks = await saveBlocks(storage, [text], keyOwner, activeOwner, freeSpace)
+    refs.forEach(ref => { ref.blocks = blocks })
+    text = ''; size = 0; refs = []
+  }
+  return {
+    last: {}, flush,
+    async append(reference, serialized, length) {
+      if (size + length > MAX_BYTES) await flush()
+      const ref = { ...reference, format: 2, offset: text.length, length: serialized.length }
+      refs.push(ref)
+      text += serialized
+      size += length
+      return ref
+    }
+  }
+}
+async function saveBlocks(storage, parts, expectedOwner, activeOwner, freeSpace) {
+  const blocks = parts.map(() => PREFIX + expectedOwner + (storage.answerFiles ? ':file:' : ':block:') + uuid())
   blocks.forEach(key => staged.add(key))
   try {
     for (let i = 0; i < parts.length; i++) {
@@ -94,7 +126,7 @@ async function write(storage, q, grading, expectedOwner = owner(storage), previo
         try { await storage.setEncrypted(blocks[i], parts[i]); break }
         catch (error) {
           guard(storage, activeOwner)
-          if (!isQuotaError(error) || !freeSpace || !freeSpace()) throw error
+          if (!isQuotaError(error) || !freeSpace || !freeSpace(error)) throw error
         }
       }
       if (await storage.getEncrypted(blocks[i]) !== parts[i]) throw new Error('答案资料保存不完整')
@@ -105,20 +137,31 @@ async function write(storage, q, grading, expectedOwner = owner(storage), previo
     if (isQuotaError(error)) throw quotaError()
     throw new Error(error.message || '答案资料保存失败，请重试')
   }
-  return { format: 1, owner: expectedOwner, ...ref, blocks }
+  return blocks
 }
-async function read(storage, ref, q) {
+async function read(storage, ref, q, last = {}) {
   const expected = identity(q)
-  if (!ref || ref.format !== 1 || (ref.owner !== 'guest' && ref.owner !== owner(storage)) || Object.keys(expected).some(key => (ref[key] || null) !== (expected[key] || null)) || !Array.isArray(ref.blocks) || !ref.blocks.length || !storage.getEncrypted) throw new Error('题目与答案版本不一致，请重新读取本次练习')
+  if (!ref || ![1, 2].includes(ref.format) || (ref.owner !== 'guest' && ref.owner !== owner(storage)) || Object.keys(expected).some(key => (ref[key] || null) !== (expected[key] || null)) || !Array.isArray(ref.blocks) || !ref.blocks.length || !storage.getEncrypted) throw new Error('题目与答案版本不一致，请重新读取本次练习')
   const activeOwner = owner(storage)
   guard(storage, activeOwner)
   try {
     const parts = []
     for (const block of ref.blocks) {
       if (!block.startsWith(`${PREFIX}${ref.owner}:`)) throw new Error('invalid block')
-      parts.push(await storage.getEncrypted(block)); guard(storage, activeOwner)
+      // 只在本次续答校验或整卷判题期间复用紧邻的块，明文不进入持久缓存。
+      if (last.key !== block) {
+        last.text = await storage.getEncrypted(block)
+        last.key = block
+      }
+      guard(storage, activeOwner)
+      parts.push(last.text)
     }
-    const value = JSON.parse(parts.join(''))
+    let text = parts.join('')
+    if (ref.format === 2) {
+      if (parts.length !== 1 || !Number.isInteger(ref.offset) || ref.offset < 0 || !Number.isInteger(ref.length) || ref.length <= 0 || ref.offset + ref.length > text.length) throw new Error('invalid range')
+      text = text.slice(ref.offset, ref.offset + ref.length)
+    }
+    const value = JSON.parse(text)
     if (value.format !== 1 || Object.keys(expected).some(key => (value[key] || null) !== (expected[key] || null))) throw new Error('invalid revision')
     return value
   } catch (_) { throw new Error('答案资料暂时无法读取，作答记录已保留，请联网重新读取本次练习') }
@@ -131,31 +174,35 @@ async function seal(storage, snapshot, keyOwner = owner(storage), options = {}) 
   const previous = options.previous && options.previous.id === snapshot.id ? options.previous : null
   const refs = new Map((previous && previous.items || []).map(item => [item.itemId, item.gradingRef]))
   let checked = false
-  const freeSpace = () => {
+  const freeSpace = error => {
     if (!checked) {
       checked = true
-      if (collect(storage)) return true
+      if (collect(storage, true)) return true
     }
+    if (!isFileQuotaError(error) && storage.migratePracticeRecord && storage.migratePracticeRecord(keyOwner)) return true
     return options.reclaim && options.reclaim(() => true)
   }
+  const batch = storage.answerFiles && answerBatch(storage, keyOwner, expectedOwner, freeSpace)
   try {
-    for (const item of result.items || []) {
+    for (const item of orderedItems(result.items || [])) {
       if (item.gradingRef) continue
       const value = grading.get(item.itemId) || source.get(item.itemId).question
       if (value.questionId && value.questionId !== item.question.id || value.revisionId && value.revisionId !== item.question.revisionId || Object.prototype.hasOwnProperty.call(value, 'materialRevisionId') && (value.materialRevisionId || null) !== (item.question.material && item.question.material.revisionId || null)) throw new Error('题目与答案版本不一致，请重新下载')
-      item.gradingRef = await write(storage, item.question, value, keyOwner, refs.get(item.itemId), freeSpace)
+      item.gradingRef = await write(storage, item.question, value, keyOwner, refs.get(item.itemId), freeSpace, batch)
     }
+    if (batch) await batch.flush()
     guard(storage, expectedOwner)
     reserveSpace(storage, result, previous, options.reclaim)
     return restore(result)
   } catch (error) { discard(result, storage); throw error }
 }
 async function hydrate(storage, snapshot, questions, indexes, active = () => true) {
-  const items = snapshot.items || []
+  const last = {}
+  const items = new Map((snapshot.items || []).map(item => [item.itemId, item]))
   for (const index of indexes) {
-    const question = questions[index], item = items.find(i => i.itemId === question.itemId)
+    const question = questions[index], item = items.get(question.itemId)
     if (!item || !item.gradingRef || question.gradingLoaded) continue
-    const value = await read(storage, item.gradingRef, item.question)
+    const value = await read(storage, item.gradingRef, item.question, last)
     if (!active()) return
     const mapped = mapQuestion(item, value)
     Object.assign(question, mapped, { gradingLoaded: true })
@@ -171,18 +218,31 @@ function referenced(value, keys) {
   if (value.gradingRef && Array.isArray(value.gradingRef.blocks)) value.gradingRef.blocks.forEach(key => keys.add(key))
   for (const key of Object.keys(value)) if (key !== 'gradingRef' && value[key] && typeof value[key] === 'object') referenced(value[key], keys)
 }
-function collect(storage) {
+function collect(storage, pressure = false) {
   if (!storage.keysStrict && !storage.keys) return 0
   let removed = 0
   try {
     const all = storage.keysStrict ? storage.keysStrict() : storage.keys(), expected = owner(storage), used = new Set()
-    if (storage.collectPracticeParts) removed += storage.collectPracticeParts(expected)
+    const content = `qandaContent:${expected}:`
     for (const key of all) {
-      if (!(key.startsWith(`qandaOnline:${expected}:`) && !key.includes(':wire:') || key.startsWith(`qandaContent:${expected}:`) || key === 'qandaTrialPractice')) continue
+      if (!(key.startsWith(`qandaOnline:${expected}:`) && !key.includes(':wire:') || key.startsWith(content) || key === 'qandaTrialPractice')) continue
+      // 单题详情只有最新指针在五分钟内可命中。历史练习另有固定快照，仍参与下方引用核对。
+      if (pressure && key.startsWith(content)) {
+        const id = key.slice(content.length).split(':')[0]
+        const pointerKey = `qandaContentLatest:${expected}:${id}`
+        const pointer = storage.get(pointerKey)
+        if (!pointer || pointer.key !== key || Date.now() - pointer.checkedAt >= 300000) {
+          if (pointer && pointer.key === key) storage.remove(pointerKey)
+          storage.remove(key)
+          removed++
+          continue
+        }
+      }
       const record = storage.get(key)
       if (!record || typeof record !== 'object') return removed
       referenced(record, used)
     }
+    if (storage.collectPracticeParts) removed += storage.collectPracticeParts(expected, used, staged)
     for (const key of all) {
       if (!key.startsWith(`${PREFIX}${expected}:`) || used.has(key) || staged.has(key)) continue
       storage.remove(key)

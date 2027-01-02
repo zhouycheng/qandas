@@ -3,6 +3,7 @@ const PREFIX = 'qandaSync:v1:'
 const copy = value => JSON.parse(JSON.stringify(value))
 function createSyncQueue(options) {
   const { storage, userId, send } = options
+  const store = options.store || ((key, value) => storage.set(key, value))
   if (!userId || !storage || typeof send !== 'function') throw new Error('暂时无法保存答题进度，请重新打开练习')
   const now = options.now || Date.now, random = options.random || Math.random
   const setTimer = options.setTimer || setTimeout, clearTimer = options.clearTimer || clearTimeout
@@ -27,8 +28,8 @@ function createSyncQueue(options) {
   function persist(id, value) {
     // Register before writing content: an interrupted content write leaves a harmless empty index entry.
     const index = ids()
-    if (!index.includes(id)) storage.set(indexKey, index.concat(id))
-    storage.set(key(id), value)
+    if (!index.includes(id)) store(indexKey, index.concat(id), id)
+    store(key(id), value, id)
     if (options.onChange) options.onChange(id, copy(value))
   }
   function cancel(id) { if (timers[id] !== undefined) { clearTimer(timers[id]); delete timers[id] } }

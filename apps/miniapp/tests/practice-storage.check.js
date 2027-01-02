@@ -3,48 +3,11 @@ const { createWxStorageAdapter } = require('../miniprogram/utils/wx-storage.js')
 const { OnlinePractice } = require('../miniprogram/repositories/online-practice.js')
 const { PracticeSession } = require('../miniprogram/models/practice-session.js')
 const { clean } = require('../miniprogram/repositories/account-deletion-repository.js')
-const { encrypted } = require('./helpers/encrypted-storage.js')
+const { memory, owner, MiB } = require('./helpers/practice-storage.js')
 const { uuid } = require('../miniprogram/repositories/api-transport.js')
 const trial = require('../miniprogram/repositories/trial-practice.js')
 const http = require('../miniprogram/repositories/http-gateway.js')
 const vault = require('../miniprogram/repositories/answer-vault.js')
-
-const MiB = 1024 * 1024
-const owner = 'owner'
-function memory(guest = false) {
-  const raw = new Map()
-  let used = 0
-  const size = text => text ? Buffer.byteLength(text) : 0
-  const platform = {
-    limit: 10 * MiB,
-    getAppBaseInfo: () => ({ SDKVersion: '3.10.0' }),
-    getStorageInfoSync: () => ({ keys: [...raw.keys()], currentSize: Math.ceil(used / 1024), limitSize: platform.limit / 1024 }),
-    getStorageSync: key => raw.has(key) ? JSON.parse(raw.get(key)) : '',
-    setStorageSync(key, value) {
-      const text = JSON.stringify(value)
-      const next = used + size(text) - size(raw.get(key))
-      if (size(text) > MiB) throw Error('setStorageSync:fail data size exceeds limit')
-      if (next > platform.limit) throw { errMsg: 'setStorageSync:fail storage limit exceeded' }
-      if (this.onWrite) this.onWrite(key, value)
-      raw.set(key, text)
-      used = next
-    },
-    removeStorageSync(key) { used -= size(raw.get(key)); raw.delete(key) },
-    setStorage({ key, data, encrypt, success, fail }) {
-      assert(encrypt)
-      assert(size(data) < 0.7 * MiB)
-      secure.setEncrypted(key, data).then(success, fail)
-    },
-    getStorage({ key, encrypt, success, fail }) {
-      assert(encrypt)
-      secure.getEncrypted(key).then(data => success({ data }), fail)
-    }
-  }
-  const secure = encrypted({ set: (key, value) => platform.setStorageSync(key, value), get: platform.getStorageSync })
-  const storage = createWxStorageAdapter({ storage: platform })
-  if (!guest) storage.set('qandaAuth', { provider: 'email', userId: owner, token: 'test' })
-  return { raw, platform, storage }
-}
 
 function sample(count) {
   const items = Array.from({ length: count }, (_, position) => ({
@@ -112,10 +75,42 @@ function atomicWrites() {
   assert.deepEqual([...raw.keys()], [otherOrphan])
 }
 
-async function largePractice() {
-  const { storage, platform, raw } = memory()
-  const snapshot = sample(1000)
+function growDraftInFullCache() {
+  const { storage, platform, raw, fs, files } = memory(false, true)
+  const key = 'qandaSync:v1:owner:s'
+  const old = { userId: owner, sessionId: 's', payload: { answer: 'a'.repeat(5000) } }
+  const next = { ...old, payload: { answer: old.payload.answer + 'b' } }
+  storage.set(key, old)
+  assert.equal(files.size, 0)
+  platform.limit = [...raw.values()].reduce((n, text) => n + Buffer.byteLength(text), 0)
+  platform.onWrite = id => { if (id === key) throw Error('模拟索引切换失败') }
+  assert.throws(() => storage.set(key, next), /索引切换失败/)
+  assert.deepEqual(storage.get(key), old)
+  assert.equal(files.size, 0, '索引写入失败时回收未发布的文件')
+  platform.onWrite = null
+  storage.set(key, next)
+  assert.equal(files.size, 1, '普通缓存已满时允许迁移正在更新的唯一草稿')
+  assert.deepEqual(createWxStorageAdapter({ storage: platform }).get(key), next)
+
+  let writes = 0
+  const write = fs.writeFileSync
+  fs.writeFileSync = (...args) => { writes++; write(...args) }
+  platform.onWrite = id => { if (id === key) throw Error('storage limit exceeded') }
+  assert.throws(() => storage.set(key, old), { code: 'PRACTICE_STORAGE_FULL' })
+  assert.equal(writes, 1, '已走文件路径的记录不能因索引超限重复写入')
+  assert.deepEqual(storage.get(key), next)
+}
+
+function assertNoGrading(raw, files = new Map()) {
+  for (const value of [...raw.values(), ...files.values()]) {
+    assert(!value.includes('仅限加密保存的内容'), '普通缓存及用户文件不得明文保存解析')
+    assert(!value.includes('correctAnswer'), '普通缓存及用户文件不得明文保存判题数据')
+  }
+}
+
+async function largePractice(snapshot = sample(1000), { storage, platform, raw, files } = memory()) {
   const runtime = new OnlinePractice(storage)
+  snapshot.offlineGrading[999].correctAnswer = ['B']
   let starts = 0
   runtime.call = async (method, path) => {
     if (path === '/question-banks/bank') return { ok: true, data: { id: 'bank', contentVersion: 1, questionCount: 1000 } }
@@ -129,7 +124,7 @@ async function largePractice() {
   assert.equal(starts, 1)
   assert.equal(saved.id, same.id)
   assert(Buffer.byteLength(JSON.stringify(saved)) > MiB)
-  assert(![...raw.values()].some(value => value.includes('仅限加密保存的内容')))
+  assertNoGrading(raw, files)
   const quiz = runtime.quiz(saved)
   await vault.hydrate(storage, saved, quiz.questions, [0])
   const session = new PracticeSession({ quiz, restored: { sessionId: saved.id }, mode: 'order', feedback: 'IMMEDIATE' })
@@ -144,7 +139,19 @@ async function largePractice() {
   assert.deepEqual(loaded.items.map(i => i.itemId), snapshot.items.map(i => i.itemId).reverse())
   assert.equal(loaded.localState.currentIndex, 999)
   assert.equal(loaded.localState.answers[0].questionId, saved.items[0].question.id)
+  assert.equal(loaded.localState.answers[0].isCorrect, true)
   assert.equal(restarted.queue.get(saved.id).payload.progress.items[0].itemId, loaded.items[0].itemId)
+  const resumedQuiz = restarted.quiz(loaded)
+  await vault.hydrate(restarted.storage, loaded, resumedQuiz.questions, [0, 999])
+  for (const index of [0, 999]) {
+    assert.equal(resumedQuiz.questions[index].stem, snapshot.items.find(item => item.position === index).question.stem)
+    assert.equal(resumedQuiz.questions[index].explanation, snapshot.offlineGrading[index].explanation)
+    assert.deepEqual(resumedQuiz.questions[index].answerKeys, snapshot.offlineGrading[index].correctAnswer)
+  }
+  const restored = restarted.restored(loaded)
+  const resumed = new PracticeSession({ quiz: resumedQuiz, restored, mode: 'order', feedback: 'IMMEDIATE' })
+  resumed.restore(restored)
+  resumed.selectOption(1)
   const sealed = await restarted.sealSnapshot(snapshot, loaded)
   assert.deepEqual(sealed.items.map(i => i.gradingRef), saved.items.map(i => i.gradingRef))
   const request = http.request
@@ -157,17 +164,88 @@ async function largePractice() {
     } }
   }
   try {
-    session.forceSubmit()
-    await restarted.finish(session)
+    resumed.forceSubmit()
+    const result = await restarted.finish(resumed)
+    assert.equal(result.objective.correct, 2)
     await restarted.flush(saved.id)
     assert.equal(submitted.kind, 'FINISH')
     assert.deepEqual(submitted.items.map(i => i.itemId), loaded.items.map(i => i.itemId))
     assert.equal(restarted.get(saved.id).cloudConfirmed, true)
     assert(!storage.keys().some(key => key.includes(':wire:')))
+    assertNoGrading(raw, files)
   } finally {
     http.request = request
     restarted.queue.stop()
   }
+}
+
+async function consecutivePractice() {
+  const { storage, platform } = memory(false, true)
+  storage.set('qandaDeviceId', 'phone')
+  const runtime = new OnlinePractice(storage)
+  runtime.call = async (_, path) => ({ ok: true, data: path === '/practice/sessions'
+    ? sample(1000) : { id: 'bank', questionCount: 1000 } })
+  const ids = []
+  try {
+    // 旧实现每场约占 1.5 MiB，加上额外的作答预留后，第六场在开练时被拒绝。
+    for (let count = 0; count < 6; count++) {
+      const saved = await runtime.prepare({ bankId: 'bank', mode: 'order' })
+      ids.push(saved.id)
+      if (count !== 0) continue
+      const quiz = runtime.quiz(saved)
+      await vault.hydrate(storage, saved, quiz.questions, [0])
+      const session = new PracticeSession({ quiz, restored: { sessionId: saved.id }, mode: 'order' })
+      session.reset()
+      session.selectOption(0)
+      runtime.save(session)
+    }
+  } finally { runtime.queue.stop() }
+  assert.equal(new Set(ids).size, 6)
+  const restarted = new OnlinePractice(createWxStorageAdapter({ storage: platform }))
+  try {
+    const first = restarted.get(ids[0])
+    assert.equal(first.items.length, 1000)
+    assert.deepEqual(first.localState.answers[0].selectedKeys, ['A'])
+    assert(!restarted.queue.isIdle(ids[0]))
+    assert.deepEqual(restarted.queue.get(ids[0]).payload.progress.items[0].answer.optionKeys, ['A'])
+    const quiz = restarted.quiz(first)
+    await vault.hydrate(restarted.storage, first, quiz.questions, [0])
+    assert.deepEqual(quiz.questions[0].answerKeys, ['A'])
+  } finally { restarted.queue.stop() }
+}
+
+async function oversizedPractice() {
+  const environment = memory(true, true)
+  const { storage, platform, files, fs } = environment
+  fs.writeFileSync(platform.env.USER_DATA_PATH + '/unrelated.txt', '保留其他文件', 'utf8')
+  const guest = sample(1)
+  guest.items[0].question.stem = '游客'.repeat(180000)
+  const request = http.request
+  http.request = async (_, path) => ({ ok: true, data: path === '/practice/trial-snapshots'
+    ? structuredClone(guest) : { id: 'bank', questionCount: 1 } })
+  try { await trial.prepare(storage, { bankId: 'bank' }) } finally { http.request = request }
+  storage.set('qandaDeviceId', 'phone')
+  const guestKeys = storage.keysStrict().sort()
+  const originalFiles = new Map(files)
+  storage.set('qandaAuth', { provider: 'email', userId: owner, token: 'test' })
+  const snapshot = sample(1000)
+  for (const item of snapshot.items) {
+    item.question.stem = item.position + '题'.repeat(3600)
+    snapshot.offlineGrading[item.position].explanation = item.position + '仅限加密保存的内容😀' + '解'.repeat(2500)
+  }
+  assert(snapshot.items.reduce((size, item) => size + Buffer.byteLength(item.question.stem), 0) > 10 * MiB)
+  assert(snapshot.offlineGrading.reduce((size, item) => size + Buffer.byteLength(item.explanation), 0) > 7.1 * MiB)
+  await largePractice(snapshot, environment)
+  assert(files.size > originalFiles.size)
+  const restarted = createWxStorageAdapter({ storage: platform })
+  clean(restarted, owner)
+  assert.deepEqual(restarted.keysStrict().sort(), guestKeys, '注销不能残留账号的加密缓存和索引')
+  assert.deepEqual([...files.keys()].sort(), [...originalFiles.keys()].sort(), '注销清除账号文件并保留游客与无关文件')
+  for (const [path, bytes] of originalFiles) assert(files.get(path).equals(bytes))
+  assert.equal(trial.remaining(restarted), 1)
+  const record = trial.get(restarted, guest.id).items[0]
+  assert.equal(record.question.stem, guest.items[0].question.stem)
+  assert.deepEqual((await vault.read(restarted, record.gradingRef, record.question)).correctAnswer, ['A'])
 }
 
 async function pressure() {
@@ -250,8 +328,8 @@ async function replay() {
   runtime.queue.stop()
 }
 
-async function guest() {
-  const { storage, platform, raw } = memory(true)
+async function guest(withFiles) {
+  const { storage, platform, raw, files } = memory(true, withFiles)
   const snapshot = sample(1)
   snapshot.items[0].question.stem = '题'.repeat(360000)
   const request = http.request
@@ -262,6 +340,7 @@ async function guest() {
     await assert.rejects(trial.prepare(storage, { bankId: 'bank' }), /落盘失败/)
     assert.equal(trial.remaining(storage), 2)
     assert.equal(raw.size, 0)
+    if (files) assert.equal(files.size, 0)
     platform.onWrite = null
     await trial.prepare(storage, { bankId: 'bank' })
     assert.equal(trial.remaining(storage), 1)
@@ -299,13 +378,17 @@ function detached() {
 
 async function main() {
   atomicWrites()
+  growDraftInFullCache()
   await largePractice()
   await replay()
   await fullCache()
-  await guest()
+  await guest(false)
+  await guest(true)
   await failedReview()
   detached()
   await pressure()
-  console.log('微信单条缓存限制、千题重开、容量回收、游客与未同步草稿检查通过')
+  await consecutivePractice()
+  await oversizedPractice()
+  console.log('微信缓存限制、连续千题开练、超大题卷、加密判题、游客及未同步草稿检查通过')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

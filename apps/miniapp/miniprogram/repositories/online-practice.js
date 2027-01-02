@@ -15,6 +15,11 @@ const { summarize } = require('../models/practice-record-summary.js')
 const { mapQuestion, quiz, restored } = require('../models/practice-snapshot.js')
 function enable(storage) { runtime = new OnlinePractice(storage); return runtime }
 function current() { return runtime }
+// 快照和同步队列分开写入，两次写入之间中断时，本机快照可能比队列更新。
+function hasUnqueuedState(snapshot, draft) {
+  if (!snapshot || !snapshot.localState || snapshot.localResult || snapshot.released || snapshot.releaseCommand || snapshot.status !== 'IN_PROGRESS') return false
+  return JSON.stringify(snapshot.localState) !== JSON.stringify(draft && draft.payload && draft.payload.state)
+}
 class OnlinePractice {
   constructor(storage) { this.storage = storage; this.userId = ''; this.token = ''; this.queue = null; this.finishing = {}; this.creating = {}; this.assessing = {}; this.saveErrors = {}; this.statusListeners = new Set(); this.ratingInFlight = false; this.assessmentResumeNeeded = false }
   saveStatus() {
@@ -36,10 +41,15 @@ class OnlinePractice {
       this.userId = identity.userId
       vault.collect(this.storage)
       const queueUserId = this.userId
-      this.queue = createSyncQueue({ storage: this.storage, userId: queueUserId, send: (id, command) => this.send(id, command, queueUserId), onChange: (id, draft) => {
+      this.queue = createSyncQueue({ storage: this.storage, userId: queueUserId,
+        store: (key, value, id) => this.storePractice(key, value, id),
+        send: (id, command) => this.send(id, command, queueUserId), onChange: (id, draft) => {
         if (draft.lastAcknowledgedKey) this.storage.remove(`qandaOnline:${queueUserId}:${id}:wire:${draft.lastAcknowledgedKey}`)
-        const snapshot = this.storage.get(`qandaOnline:${queueUserId}:${id}`)
-        if (snapshot && this.userId === queueUserId) this.rememberSummary(snapshot, draft)
+        // 普通进度已经随快照更新摘要。只有交卷意图会单独改变练习状态。
+        if (draft.finish && this.userId === queueUserId) {
+          const snapshot = this.storage.get(`qandaOnline:${queueUserId}:${id}`)
+          if (snapshot) this.rememberSummary(snapshot, draft)
+        }
         if (auth.getAuth(this.storage).userId === queueUserId) this.statusListeners.forEach(listener => { try { listener(id) } catch (_) {} })
       } })
     }
@@ -51,9 +61,15 @@ class OnlinePractice {
     return identity
   }
   key(id) { return `qandaOnline:${this.userId}:${id}` }
+  get activeId() { return this.activeSessionId }
+  set activeId(id) {
+    if (this.activeSessionId !== id && this.storage.releasePractice) this.storage.releasePractice()
+    this.activeSessionId = id
+  }
   get(id) {
     this.identity()
-    const snapshot = vault.restore(this.storage.get(this.key(id)) || null), task = this.queue && this.queue.get(id)
+    const snapshot = vault.restore(this.storage.get(this.key(id), this.activeId === id) || null), task = this.queue && this.queue.get(id)
+    if (snapshot && snapshot.status === 'CANCELLED' && !snapshot.items) return { ...snapshot, id, viewCompleted: true }
     if (snapshot && !snapshot.localResult && task && task.finish && task.payload.clientResult) {
       const changes = new Map(task.payload.progress.items.map(i => [i.itemId, i]))
       snapshot.localResult = { ...task.payload.clientResult, id, sessionId: id, version: snapshot.version, resultSource: 'CLIENT', durationSeconds: task.payload.progress.durationSeconds, submittedAt: task.payload.submittedAt, items: snapshot.items.map(i => ({ ...i, ...changes.get(i.itemId) })) }
@@ -72,7 +88,7 @@ class OnlinePractice {
   rememberSummary(snapshot, task) {
     const key = `qandaPracticeRecords:${this.userId}`
     const entries = this.storage.get(key) || {}, summary = summarize(snapshot, task || this.queue && this.queue.get(snapshot.id))
-    if (JSON.stringify(entries[snapshot.id]) !== JSON.stringify(summary)) { entries[snapshot.id] = summary; this.storage.set(key, entries) }
+    if (JSON.stringify(entries[snapshot.id]) !== JSON.stringify(summary)) { entries[snapshot.id] = summary; this.storePractice(key, entries, snapshot.id) }
   }
   deviceId() {
     let id = this.storage.get('qandaDeviceId')
@@ -100,9 +116,9 @@ class OnlinePractice {
   archiveDraft(id) {
     const snapshot = this.get(id), draft = this.queue.get(id)
     const pendingResult = snapshot && snapshot.localResult && !snapshot.cloudConfirmed
-    if (pendingResult || draft && !this.queue.isIdle(id)) {
+    if (pendingResult || hasUnqueuedState(snapshot, draft) || draft && !this.queue.isIdle(id)) {
       const key = `${this.key(id)}:detached`
-      this.storage.set(key, { snapshot: vault.strip(snapshot), draft, savedAt: new Date().toISOString() })
+      this.storePractice(key, { snapshot: vault.strip(snapshot), draft, savedAt: new Date().toISOString() }, id)
     }
     this.queue.detach(id)
     if (pendingResult) {
@@ -126,7 +142,8 @@ class OnlinePractice {
       if (!key.startsWith(prefix) || !key.endsWith(':detached')) continue
       const id = key.slice(prefix.length, -':detached'.length)
       const saved = this.storage.get(key)
-      if (!saved || !saved.snapshot) continue
+      // 未入队的旧代次作答只留作查看，不能用旧队列补传，也不能因新快照已存在就删除。
+      if (!saved || !saved.snapshot || hasUnqueuedState(saved.snapshot, saved.draft)) continue
       touched = true
       if (!this.storage.get(`${prefix}${id}`)) {
         this.storage.set(`${prefix}${id}`, saved.snapshot)
@@ -149,6 +166,7 @@ class OnlinePractice {
     const id = options.sessionId || (options.resume === '1' ? this.storage.get(`qandaOnlineLast:${userId}`) : '')
     if (!id) return this.createPractice(options)
     let cached = this.get(id)
+    if (cached && cached.status === 'CANCELLED') throw new Error('这次练习已结束，请返回练习记录')
     if (cached && cached.localResult && !cached.cloudConfirmed) {
       let ownership
       try { ownership = await this.writerState(id) }
@@ -207,7 +225,7 @@ class OnlinePractice {
           throw error
         }
       }
-      if (cached && cached.writer && cached.writer.epoch === current.writer.epoch && !this.queue.isIdle(id)) {
+      if (cached && cached.writer && cached.writer.epoch === current.writer.epoch && (!this.queue.isIdle(id) || hasUnqueuedState(cached, this.queue.get(id)))) {
         this.storage.set(`qandaOnlineLast:${userId}`, id)
         return cached
       }
@@ -228,6 +246,7 @@ class OnlinePractice {
     }
     remote.result = await this.required('GET', `/practice/sessions/${id}/result`)
     remote.items = remote.result.items; remote.cloudConfirmed = true
+    if (hasUnqueuedState(cached, this.queue.get(id))) this.archiveDraft(id)
     return this.remember(await this.sealSnapshot(await assets.completeSnapshot(this.storage, remote), cached), options)
   }
   async fetchWriterSnapshot(id, writer) {
@@ -402,7 +421,7 @@ class OnlinePractice {
         if (!isQuotaError(error)) throw error
         if (!checked) {
           checked = true
-          if (vault.collect(this.storage)) continue
+          if (vault.collect(this.storage, true)) continue
         }
         if (!this.pruneCompleted({ fits: () => true, exclude })) throw quotaError()
       }
@@ -414,8 +433,57 @@ class OnlinePractice {
     this.storage.set(key, [id].concat(previous.filter((value) => value !== id)))
     this.pruneCompleted()
   }
+  pruneCancelledViews(pressure) {
+    // 背题结束走取消接口，不进入交卷索引。通常只核对已取消的摘要，空间紧张时补查漏记的快照。
+    const owner = this.userId, prefix = `qandaOnline:${owner}:`
+    const recordsKey = `qandaPracticeRecords:${owner}`, records = this.storage.get(recordsKey) || {}
+    const ids = new Set(Object.keys(records).filter(id => records[id] && records[id].status === 'CANCELLED' && records[id].questionCount !== 0))
+    if (!pressure && !ids.size) return 0
+    const keys = this.storage.keysStrict ? this.storage.keysStrict() : this.storage.keys ? this.storage.keys() : []
+    if (!keys.length) return 0
+    const protectedIds = new Set()
+    for (const key of keys) {
+      if (!key.startsWith(prefix)) continue
+      const [id, suffix] = key.slice(prefix.length).split(':')
+      if (suffix) protectedIds.add(id)
+      else if (pressure && (!records[id] || records[id].mode === 'view')) ids.add(id)
+    }
+    if (!ids.size) return 0
+    const pending = this.storage.get(`qandaViewClosures:${owner}`) || {}
+    const last = `qandaOnlineLast:${owner}`
+    let removed = 0, changed = false
+    for (const id of ids) {
+      if (id.includes(':') || id === this.activeId || pressure && id === pressure.exclude || pending[id] || protectedIds.has(id)) continue
+      if (this.finishing[`${owner}:${id}`] || this.assessing[`${owner}:${id}`]) continue
+      const key = this.key(id)
+      try {
+        const snapshot = this.storage.get(key)
+        if (!snapshot || snapshot.id !== id || snapshot.status !== 'CANCELLED' || !Array.isArray(snapshot.items)) continue
+        const mode = (snapshot.configuration || {}).mode || (snapshot.route || {}).mode || snapshot.mode
+        if (mode ? mode !== 'view' : !snapshot.viewCompleted) continue
+        if (snapshot.result || snapshot.localResult || snapshot.finishIntent || snapshot.finishCommand || snapshot.releaseCommand || Object.keys(snapshot.assessmentCommands || {}).length) continue
+        if (this.storage.get(`qandaWriterClaim:${owner}:${id}`) || !this.queue.removeConfirmed(id)) continue
+        if (this.storage.get(last) === id) this.storage.remove(last)
+        // 迟到的首页摘要仍需看到结束标记。ID 已在键中，标记足够小，缓存用尽时也能直接替换原分块索引。
+        const marker = { status: 'CANCELLED', version: snapshot.version }
+        this.storage.set(key, marker)
+        if (records[id]) { records[id] = { id, status: 'CANCELLED', questionCount: 0 }; changed = true }
+        removed++
+      } catch (_) { /* 旧缓存无法核验或标记未能写入时，留待下次清理。 */ }
+    }
+    if (changed) {
+      try { this.storage.set(recordsKey, records) } catch (_) { /* 记录页按原键重建摘要。 */ }
+    }
+    return removed
+  }
   pruneCompleted(pressure) {
     const key = `qandaOnlineCompleted:${this.identity().userId}`
+    let cancelled = 0
+    try { cancelled = this.pruneCancelledViews(pressure) } catch (_) { /* 索引无法核验时跳过背题回收。 */ }
+    if (pressure && cancelled) {
+      vault.collect(this.storage)
+      if (pressure.fits()) return cancelled
+    }
     const completed = this.storage.get(key) || []
     const removed = new Set()
     // 通常保留最近五份。空间紧张时优先回收最早的云端副本，保留当前练习和历史摘要。
@@ -434,7 +502,7 @@ class OnlinePractice {
     }
     if (removed.size) this.storage.set(key, completed.filter(id => !removed.has(id)))
     if (!pressure) vault.collect(this.storage)
-    return removed.size
+    return removed.size + cancelled
   }
   snapshotRoute(snapshot) {
     const config = snapshot.configuration
@@ -496,6 +564,8 @@ class OnlinePractice {
         if (response.ok) {
           const snapshot = this.get(id)
           if (snapshot) this.put(id, Object.assign({}, snapshot, { status: 'CANCELLED', version: response.data.version }))
+          const last = `qandaOnlineLast:${userId}`
+          if (this.storage.get(last) === id) this.storage.remove(last)
           delete pending[id]
           require('./remote-data-repository.js').invalidateLearning()
         } else if ([400, 401, 403, 404, 409, 422].includes(response.statusCode)) {
@@ -508,19 +578,19 @@ class OnlinePractice {
   }
   quiz(snapshot) { return quiz(snapshot) }
   restored(snapshot) { return restored(snapshot) }
-  save(session) {
+  save(session, snapshot) {
     const id = session.getPersistedState().sessionId
-    try { const result = this.saveLocal(session); delete this.saveErrors[id]; return result }
+    try { const result = this.saveLocal(session, snapshot); delete this.saveErrors[id]; return result }
     catch (error) { this.saveErrors[id] = true; throw error }
     finally { this.statusListeners.forEach(listener => { try { listener(id) } catch (_) {} }) }
   }
-  saveLocal(session) {
+  saveLocal(session, current) {
     this.identity()
     const state = JSON.parse(JSON.stringify(session.getPersistedState()))
     if ((!state.answers[state.currentIndex] || state.answers[state.currentIndex].confirmed === false) && session.state.selectedKeys.length) {
       state.answers[state.currentIndex] = { questionId: session.state.questions[state.currentIndex].id, selectedKeys: session.state.selectedKeys.slice(), confirmed: false, isCorrect: false }
     }
-    const snapshot = this.get(state.sessionId)
+    const snapshot = current && current.id === state.sessionId ? current : this.get(state.sessionId)
     if (!snapshot) throw new Error('未找到这次练习，请返回题库重新打开')
     // 设备切换或 writer 已释放时仍保存本机草稿，由后台同步队列决定何时续传，不阻断用户作答。
     snapshot.localState = state
@@ -548,7 +618,7 @@ class OnlinePractice {
       const acknowledged = snapshot.ackItems || {}
       const changes = command.payload.progress.items.filter(item => JSON.stringify(acknowledged[item.itemId]) !== JSON.stringify(item))
       body = Object.assign({}, command.payload.progress, { clientResult: command.payload.clientResult, submittedAt: command.payload.submittedAt, kind: command.kind || 'SAVE', autoAddWrongBook: command.payload.autoAddWrongBook !== false, items: command.kind === 'FINISH' ? command.payload.progress.items : changes, expectedVersion: snapshot.version, writerToken: snapshot.writer.writerToken, clientSequence: command.sequence })
-      this.storage.set(key, body)
+      this.storePractice(key, body, id)
     }
     const path = `/practice/sessions/${id}/sync-commands`
     let accepted = command.serverAccepted
@@ -586,7 +656,7 @@ class OnlinePractice {
       if (command.kind === 'FINISH' && latest.localResult && response.resultId) {
         latest.cloudConfirmed = true; latest.resultId = response.resultId; latest.status = 'SUBMITTED'; delete latest.finishIntent
       }
-      this.storage.set(snapshotKey, vault.strip(latest))
+      this.storePractice(snapshotKey, vault.strip(latest), id)
       this.rememberSummary(latest)
       if (response.resultId) { this.replayAssessments(id).catch(() => {}); this.trackCompleted(id) }
       if (response.resultId || snapshot.feedback === 'IMMEDIATE' && body.items.some(item => item.confirmed && ['CORRECT', 'WRONG'].includes(item.outcome))) require('./remote-data-repository.js').invalidateLearning()
